@@ -1,4 +1,4 @@
-use crate::schema::{DirtyFlags, LayerNode, PrismScene, StaticOrFx, WeatherConfig};
+use crate::schema::{DirtyFlags, LayerKind, LayerNode, PrismScene, ShapeKind, StaticOrFx, WeatherConfig};
 use chrono::{DateTime, Datelike, Local, Timelike};
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -557,9 +557,13 @@ impl FxEngine {
         deps.insert(Self::eval_f32(&layer.width_px, ctx).deps);
         deps.insert(Self::eval_f32(&layer.height_px, ctx).deps);
         deps.insert(Self::eval_string(&layer.asset, ctx).deps);
-        deps.insert(Self::eval_text(&layer.text.text, ctx).deps);
-        deps.insert(Self::eval_f32(&layer.text.size_px, ctx).deps);
-        deps.insert(Self::eval_f32(&layer.text.stem_stretch.stretch, ctx).deps);
+        // Toda camada nasce com texto (`$df(HH)$:$df(mm)$`) e progresso (`$sys(cpu)$`) por
+        // default; só quem os desenha pode acordar o desktop por eles.
+        if layer.kind == LayerKind::Text {
+            deps.insert(Self::eval_text(&layer.text.text, ctx).deps);
+            deps.insert(Self::eval_f32(&layer.text.size_px, ctx).deps);
+            deps.insert(Self::eval_f32(&layer.text.stem_stretch.stretch, ctx).deps);
+        }
         deps.insert(Self::eval_f32(&layer.crystal.blur_px, ctx).deps);
         deps.insert(Self::eval_f32(&layer.crystal.frost_amount, ctx).deps);
         deps.insert(Self::eval_f32(&layer.crystal.dispersion_rgb, ctx).deps);
@@ -572,7 +576,9 @@ impl FxEngine {
         deps.insert(Self::eval_f32(&layer.crystal.contrast, ctx).deps);
         deps.insert(Self::eval_f32(&layer.crystal.saturation, ctx).deps);
         deps.insert(Self::eval_string(&layer.crystal.tint_rgba, ctx).deps);
-        deps.insert(Self::eval_text(&layer.progress_expr, ctx).deps);
+        if layer.kind == LayerKind::Shape && layer.shape_kind == ShapeKind::Bar {
+            deps.insert(Self::eval_text(&layer.progress_expr, ctx).deps);
+        }
         if layer.parallax.mouse_strength.abs() > 1e-4 || layer.parallax.tilt_max_deg.abs() > 1e-4 {
             deps.insert(DirtyFlags::POINTER);
         }
@@ -1751,6 +1757,15 @@ mod tests {
 
         let r3 = FxEngine::eval_text("$df(ss)$", &ctx);
         assert!(r3.deps.contains(DirtyFlags::TIME_SECOND));
+    }
+
+    #[test]
+    fn unused_layer_defaults_do_not_add_dependencies() {
+        let mut layer = LayerNode { kind: LayerKind::Shape, ..LayerNode::default() };
+        let ctx = EvalContext::default();
+        assert!(FxEngine::collect_layer_dependencies(&layer, &ctx).is_empty());
+        layer.shape_kind = ShapeKind::Bar;
+        assert!(FxEngine::collect_layer_dependencies(&layer, &ctx).contains(DirtyFlags::SYSTEM_METRICS));
     }
 
     #[test]
