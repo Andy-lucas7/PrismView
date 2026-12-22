@@ -27,6 +27,7 @@ import type { Scene3DEditorApi, Scene3DGizmoMode, Scene3DStats } from "./Scene3D
 
 import { MemoLayerNode, RealVideoLayer, Room3DEditBinding, Scene3DSlot, colorWithAlpha, computeMediaDrawRect, ensureCustomFontLoaded, ensureSystemFontLoaded, hexToRgbTuple, isLayerStatic, layersNeedClockTick, sanitizeSvgMarkup, sceneHasAnyGlass, sceneHasVisibleVideo, supportsCorsUrl } from "./UnifiedCompositorParts";
 import { snapAxisInto, type SnapAxisBuffer } from "../utils/align";
+import { globalAfterClick, mediaCommandFor } from "../utils/clickActions";
 const LazyEspectroLayer = React.lazy(() => import("./EspectroLayer"));
 
 export type LayerResizePatch = {
@@ -128,6 +129,27 @@ export const UnifiedCompositor: React.FC<UnifiedCompositorProps> = ({
   const lite = isThumbnail && thumbnailTier !== "full";
   const fxWeather = isThumbnail ? HUB_MOCK_WEATHER : undefined;
   const [fontRev, setFontRev] = useState(0);
+  // Variáveis alteradas por toque (fora do editor): valem até o projeto trazer outras.
+  const [clickedGlobals, setClickedGlobals] = useState<Record<string, string>>({});
+  useEffect(() => setClickedGlobals({}), [project.globals]);
+  const globals = project.globals.map((g) => {
+    const value = clickedGlobals[g.name.toLowerCase()];
+    return value === undefined ? g : { ...g, value };
+  });
+  const runClickAction = (layer: SceneLayer) => {
+    const action = layer.clickAction ?? "NONE";
+    const media = mediaCommandFor(action);
+    if (media) {
+      void invokeCmd("media_control", { action: media }).catch(() => {});
+    } else if (action === "OPEN_URL" || action === "OPEN_APP") {
+      const isUrl = action === "OPEN_URL";
+      const target = (isUrl ? layer.clickUrl : layer.clickTarget) ?? "";
+      void invokeCmd("open_click_target", { target, isUrl }).catch((err) => console.warn("abrir:", err));
+    } else {
+      const next = globalAfterClick(action, layer.clickGlobal ?? "", layer.clickValue ?? "", globals);
+      if (next) setClickedGlobals((prev) => ({ ...prev, [next.key]: next.value }));
+    }
+  };
   const [mediaRev, setMediaRev] = useState(0);
   const [snapGuide, setSnapGuide] = useState<{ x: number | null; y: number | null }>({
     x: null,
@@ -689,12 +711,12 @@ export const UnifiedCompositor: React.FC<UnifiedCompositorProps> = ({
     const candidate = project.layers[i];
     let alive = !candidate.hidden;
     if (alive && candidate.fx?.visible) {
-      const v = evaluateFormula(candidate.fx.visible, telemetry, project.globals, now, fxWeather).trim().toLowerCase();
+      const v = evaluateFormula(candidate.fx.visible, telemetry, globals, now, fxWeather).trim().toLowerCase();
       if (v === "0" || v === "false" || v === "") alive = false;
     }
     if (alive) {
       const candOp = candidate.fx?.opacity
-        ? Number(evaluateFormula(candidate.fx.opacity, telemetry, project.globals, now, fxWeather).replace(/%/g, "").trim())
+        ? Number(evaluateFormula(candidate.fx.opacity, telemetry, globals, now, fxWeather).replace(/%/g, "").trim())
         : candidate.opacity;
       if ((Number.isFinite(candOp) ? candOp : candidate.opacity) <= 0.001) alive = false;
     }
@@ -914,18 +936,18 @@ export const UnifiedCompositor: React.FC<UnifiedCompositorProps> = ({
     const fxVal = (key: string, fallback: number): number => {
       const expr = layer.fx?.[key];
       if (!expr) return fallback;
-      const out = evaluateFormula(expr, telemetry, project.globals, now, fxWeather).replace(/%/g, "").trim();
+      const out = evaluateFormula(expr, telemetry, globals, now, fxWeather).replace(/%/g, "").trim();
       const num = Number(out);
       return Number.isFinite(num) ? num : fallback;
     };
     const fxStr = (key: string, fallback: string): string => {
       const expr = layer.fx?.[key];
       if (!expr) return fallback;
-      const out = evaluateFormula(expr, telemetry, project.globals, now, fxWeather).trim();
+      const out = evaluateFormula(expr, telemetry, globals, now, fxWeather).trim();
       return out || fallback;
     };
     if (layer.fx?.visible) {
-      const v = evaluateFormula(layer.fx.visible, telemetry, project.globals, now, fxWeather).trim().toLowerCase();
+      const v = evaluateFormula(layer.fx.visible, telemetry, globals, now, fxWeather).trim().toLowerCase();
       if (v === "0" || v === "false" || v === "") return null;
     }
 
@@ -1074,13 +1096,7 @@ export const UnifiedCompositor: React.FC<UnifiedCompositorProps> = ({
           }
           if (!isThumbnail && layer.clickAction && layer.clickAction !== "NONE") {
             e.stopPropagation();
-            const action =
-              layer.clickAction === "MEDIA_PLAY_PAUSE"
-                ? "play_pause"
-                : layer.clickAction === "MEDIA_NEXT"
-                ? "next"
-                : "prev";
-            void invokeCmd("media_control", { action }).catch(() => {});
+            runClickAction(layer);
           }
         }}
         onDoubleClick={(e) => {
@@ -1497,7 +1513,7 @@ export const UnifiedCompositor: React.FC<UnifiedCompositorProps> = ({
           const pigmentRgb = hexToRgbTuple(rawColor);
           const glyphAlpha = layer.text.colorAlpha === undefined ? 1 : Math.max(0, Math.min(1, layer.text.colorAlpha));
           const fillRgba = colorWithAlpha(rawColor, glyphAlpha);
-          const resolved = evaluateFormula(layer.text.content, telemetry, project.globals, now, fxWeather);
+          const resolved = evaluateFormula(layer.text.content, telemetry, globals, now, fxWeather);
           const scaledFont = layer.text.fontSize * containerScale;
           const stretchY = Math.max(1, Math.min(2.8, layer.text.stemStretch || 1));
           const safeFamily = (layer.text.fontFamily || "Outfit").replace(/"/g, "");
@@ -1751,7 +1767,7 @@ export const UnifiedCompositor: React.FC<UnifiedCompositorProps> = ({
                   if (probe) {
                     const safeFam = (layer.text.fontFamily || "Outfit").replace(/"/g, "");
                     probe.font = `${layer.text.fontWeight} ${layer.text.fontSize}px "${safeFam}", "Outfit", "Inter", "Segoe UI", sans-serif`;
-                    const resolvedTxt = evaluateFormula(layer.text.content, telemetry, project.globals, now, fxWeather);
+                    const resolvedTxt = evaluateFormula(layer.text.content, telemetry, globals, now, fxWeather);
                     const lsPx = layer.text.letterSpacing * layer.text.fontSize;
                     for (const ln of resolvedTxt.split("\n")) {
                       const chars = Array.from(ln);

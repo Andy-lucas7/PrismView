@@ -72,6 +72,7 @@ import {
   type EspectroEffect,
   createEspectroEffect,
 } from "../types/prism";
+import { espectroNeeds } from "../types/prismEspectro";
 import { useHistory } from "../hooks/useHistory";
 import { type RoomShortcuts, useKeyboardShortcuts } from "../hooks/useKeyboardShortcuts";
 import { friendlyError } from "../utils/friendlyError";
@@ -333,6 +334,11 @@ export const StudioEditor: React.FC<StudioEditorProps> = ({
               keyboard = true;
             }
           }
+        }
+        if (l.kind === "SHADER" && l.shader) {
+          const needs = espectroNeeds(l.shader.code);
+          audio ||= needs.audio;
+          keyboard ||= needs.keyboard;
         }
         if (l.children?.length) walk(l.children);
       }

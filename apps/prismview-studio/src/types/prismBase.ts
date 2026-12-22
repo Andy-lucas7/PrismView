@@ -285,6 +285,8 @@ export interface GlobalVar {
   value: string;
   label: string;
   exposed: boolean;
+  /** Valores percorridos por `NEXT_GLOBAL_LIST`. */
+  options?: string[];
 }
 
 export interface GlassEffect {

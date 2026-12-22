@@ -815,6 +815,14 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                   <Trash2 className="w-3.5 h-3.5" />
                 </button>
               </div>
+              {g.kind === "TEXT" && (
+                <input aria-label="Lista de valores"
+                  value={(g.options ?? []).join(",")}
+                  placeholder="Lista para o toque: claro,escuro,neon"
+                  onChange={(e) => updateGlobal({ options: e.target.value ? e.target.value.split(",") : [] })}
+                  className="w-full bg-black/60 border border-white/10 rounded-lg px-2 py-1 text-xs text-[#E4E4E7] outline-none"
+                />
+              )}
               <input aria-label="Rótulo no Hub"
                 value={g.label}
                 placeholder="Rótulo no Hub"

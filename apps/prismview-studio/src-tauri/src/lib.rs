@@ -15,6 +15,7 @@ mod session;
 mod widgets;
 mod tray;
 mod bg_monitor;
+mod click_open;
 
 use bg_monitor::*;
 use font_bytes::*;
@@ -972,6 +973,7 @@ pub fn run() {
             espectro::save_espectro_texture,
             get_live_telemetry,
             media_control,
+            click_open::open_click_target,
             set_studio_reactive_sensors,
             native_engine::native_engine_start,
             native_engine::native_engine_stop,

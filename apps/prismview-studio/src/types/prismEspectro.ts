@@ -1034,3 +1034,8 @@ export function createEspectroEffect(templateId = "blank"): EspectroEffect {
   const t = ESPECTRO_TEMPLATES.find((x) => x.id === templateId) ?? ESPECTRO_TEMPLATES[0];
   return { name: t.name, description: t.description, code: t.code, params: {} };
 }
+
+/** Sinais que o código do efeito lê (`prism.<campo>`). Espelho de `espectro_reactive_flags` (Rust). */
+export function espectroNeeds(code: string): { audio: boolean; keyboard: boolean } {
+  return { audio: /prism\.(audio|beat)\b/.test(code), keyboard: /prism\.input\b/.test(code) };
+}

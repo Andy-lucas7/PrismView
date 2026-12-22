@@ -1040,6 +1040,7 @@ fn convert_global(g: &Value) -> Option<Value> {
         "name": name,
         "kind": kind,
         "value": text(g, "value"),
+        "options": g.get("options").cloned().unwrap_or_else(|| json!([])),
         "label": non_empty(text(g, "label"), name),
         "exposed": boolean(g, "exposed", false),
     }))

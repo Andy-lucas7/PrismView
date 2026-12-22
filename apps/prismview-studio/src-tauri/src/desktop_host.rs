@@ -275,11 +275,12 @@ pub fn configure_desktop_widget_window(hwnd_raw: isize, locked: bool) {
     }
     unsafe {
         let cur_ex = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
-        let mut next_ex = cur_ex | WS_EX_TOOLWINDOW.0;
+        // Travado = só não arrasta: os botões continuam recebendo clique (sem `WS_EX_TRANSPARENT`).
+        let mut next_ex = (cur_ex | WS_EX_TOOLWINDOW.0) & !WS_EX_TRANSPARENT.0;
         if locked {
-            next_ex |= WS_EX_TRANSPARENT.0 | WS_EX_NOACTIVATE.0;
+            next_ex |= WS_EX_NOACTIVATE.0;
         } else {
-            next_ex &= !(WS_EX_TRANSPARENT.0 | WS_EX_NOACTIVATE.0);
+            next_ex &= !WS_EX_NOACTIVATE.0;
         }
         let _ = SetWindowLongW(hwnd, GWL_EXSTYLE, next_ex as i32);
         let _ = SetWindowPos(

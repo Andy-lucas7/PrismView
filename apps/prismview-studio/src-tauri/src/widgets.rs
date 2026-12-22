@@ -81,6 +81,12 @@ pub(crate) fn layers_reactive_flags(layers: &[Value]) -> (bool, bool, bool) {
                 }
             }
         }
+        if let Some(code) = layer.pointer("/shader/code").and_then(|v| v.as_str()) {
+            let (c, a, k) = espectro_reactive_flags(code);
+            cursor |= c;
+            audio |= a;
+            keyboard |= k;
+        }
         if let Some(children) = layer.get("children").and_then(|v| v.as_array()) {
             let (cc, ca, ck) = layers_reactive_flags(children);
             cursor |= cc;
@@ -89,6 +95,23 @@ pub(crate) fn layers_reactive_flags(layers: &[Value]) -> (bool, bool, bool) {
         }
     }
     (cursor, audio, keyboard)
+}
+
+/// Sinais que um efeito Espectro lê (`prism.<campo>`). Espelho de `espectroNeeds` (TS).
+fn espectro_reactive_flags(code: &str) -> (bool, bool, bool) {
+    let reads = |field: &str| {
+        code.match_indices(field).any(|(at, _)| {
+            code[at + field.len()..]
+                .chars()
+                .next()
+                .is_none_or(|c| !c.is_ascii_alphanumeric() && c != '_')
+        })
+    };
+    (
+        reads("prism.cursor") || reads("prism.click") || reads("prism.click_age") || reads("mouse_force"),
+        reads("prism.audio") || reads("prism.beat"),
+        reads("prism.input"),
+    )
 }
 
 pub(crate) fn project_reactive_flags(project: &Value) -> (bool, bool, bool) {
@@ -440,4 +463,16 @@ pub(crate) fn widget_window_ready(
         telemetry,
         monitor,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn espectro_layers_request_sensors() {
+        let layers = [serde_json::json!({ "kind": "SHADER", "shader": { "code": "let a = prism.audio.y + prism.input.y;" } })];
+        assert_eq!(layers_reactive_flags(&layers), (false, true, true));
+        assert_eq!(espectro_reactive_flags("prism.input_rect prism.time"), (false, false, false));
+    }
 }
