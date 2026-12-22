@@ -162,8 +162,28 @@ impl Ctx {
             && matches!(kind(layer), "VIDEO" | "IMAGE" | "SCENE_3D" | "SHADER")
     }
 
-    /// Uma camada do Estúdio vira 0, 1 ou 2 nós (Play/Pause alternado).
+    /// Uma camada do Estúdio vira 0, 1 ou 2 nós (Play/Pause alternado). Animações e reações vão
+    /// no nó de fora (placa da pílula inclusa), um jogo por nó.
     fn layer(&mut self, layer: &Value, top_level: bool) -> Vec<Value> {
+        let mut nodes = self.layer_nodes(layer, top_level);
+        for node in &mut nodes {
+            if let Some(motion) = layer.get("motion").filter(|m| m.is_object()) {
+                node["motion"] = motion.clone();
+            }
+            let id = node["id"].as_str().unwrap_or_default().to_string();
+            for (i, r) in layer.get("reactions").and_then(Value::as_array).into_iter().flatten().enumerate() {
+                let mut binding = r.clone();
+                if binding.is_object() {
+                    binding["id"] = json!(format!("{id}__reaction_{i}"));
+                    binding["layerId"] = json!(id);
+                    self.bindings.push(binding);
+                }
+            }
+        }
+        nodes
+    }
+
+    fn layer_nodes(&mut self, layer: &Value, top_level: bool) -> Vec<Value> {
         let glass = layer.get("glass").cloned().unwrap_or(Value::Null);
         let glass_on = boolean(&glass, "enabled", false);
         let mut node = self.base(layer, top_level);
@@ -1421,6 +1441,29 @@ mod tests {
         assert_eq!(b["source"], "CURSOR_X");
         assert_eq!(b["layerId"], "clock");
         assert_eq!(b["strength"], 18.0);
+    }
+
+    #[test]
+    fn motion_and_reactions_reach_the_engine_schema() {
+        let project = json!({
+            "id": "p", "packageType": "WIDGET", "widget": { "width": 300, "height": 200 },
+            "layers": [{
+                "id": "t", "kind": "TEXT", "text": { "content": "oi" },
+                "glass": { "enabled": true, "textMode": "PILL" },
+                "motion": { "enter": { "preset": "SLIDE_LEFT", "durationMs": 300, "delayMs": 50 },
+                            "loop": { "preset": "BREATHE", "periodMs": 2000, "amount": 0 },
+                            "hover": { "scale": 1.05, "offsetY": -4, "rotationDeg": 0, "opacity": 1 } },
+                "reactions": [{ "id": "r", "source": "AUDIO_BASS", "target": "SCALE_PULSE", "strength": 0.2, "smoothing": 0.2 }]
+            }]
+        });
+        let scene: prism_core::schema::PrismScene =
+            serde_json::from_value(project_to_scene(&project).expect("convertível")).expect("schema do motor");
+        let plate = scene.layers.last().expect("placa");
+        let motion = plate.motion.as_ref().expect("animação na placa");
+        assert_eq!(motion.enter.as_ref().map(|e| e.duration_ms), Some(300.0));
+        assert_eq!(motion.idle.as_ref().map(|l| l.period_ms), Some(2000.0));
+        assert_eq!(motion.hover.as_ref().map(|h| h.offset_y), Some(-4.0));
+        assert_eq!(scene.bindings[0]["layerId"], plate.id.as_str());
     }
 
     #[test]

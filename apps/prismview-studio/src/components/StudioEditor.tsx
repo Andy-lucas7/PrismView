@@ -261,6 +261,7 @@ export const StudioEditor: React.FC<StudioEditorProps> = ({
     "Segoe UI",
   ]);
   const [inspectorMode, setInspectorMode] = useState<InspectorMode>("LAYER");
+  const [motionReplay, setMotionReplay] = useState(0);
   const [widgetPickerOpen, setWidgetPickerOpen] = useState(false);
   // Painel único (propriedades + camadas): aberto/recolhido lembrado entre sessões.
   // Modo Espectro (efeitos WGSL): painel à esquerda do canvas, só monta enquanto aberto.
@@ -334,6 +335,10 @@ export const StudioEditor: React.FC<StudioEditorProps> = ({
               keyboard = true;
             }
           }
+        }
+        for (const r of l.reactions ?? []) {
+          if (r.source.startsWith("AUDIO_")) audio = true;
+          else if (r.source === "KEY_PULSE") keyboard = true;
         }
         if (l.kind === "SHADER" && l.shader) {
           const needs = espectroNeeds(l.shader.code);
@@ -2587,6 +2592,8 @@ export const StudioEditor: React.FC<StudioEditorProps> = ({
             telemetry={telemetry}
             interactive
             test3dMode={test3dMode}
+            motionPreview={inspectorMode === "MOTION"}
+            motionReplay={motionReplay}
             reactiveSignalRef={studioReactiveRef}
             subscribeReactiveTick={subscribeStudioReactiveTick}
             selectedLayerId={selectedLayer?.id ?? null}
@@ -2887,6 +2894,7 @@ export const StudioEditor: React.FC<StudioEditorProps> = ({
         properties={
       <StudioInspector
         compatIssues={compatIssues}
+        onReplayMotion={() => setMotionReplay((n) => n + 1)}
         project={project}
         mode={inspectorMode}
         onModeChange={setInspectorMode}

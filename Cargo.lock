@@ -3482,6 +3482,7 @@ name = "prismview-studio"
 version = "0.1.0"
 dependencies = [
  "fontdb",
+ "prism-core",
  "serde",
  "serde_json",
  "tauri",

@@ -1,3 +1,4 @@
+import { useLayerMotionPreview } from "../hooks/useLayerMotionPreview";
 import React, { Suspense, useCallback, useEffect, useId, useRef, useState } from "react";
 import {
   BUILTIN_SVG_ICONS,
@@ -57,6 +58,10 @@ export interface UnifiedCompositorProps {
   onThumbFrame?: (layerId: string, el: HTMLCanvasElement | HTMLVideoElement) => void;
   interactive?: boolean;
   test3dMode?: boolean;
+  /** Toca entrada/loop/hover/reações das camadas no editor (aba "Animar"). */
+  motionPreview?: boolean;
+  /** Muda para repetir a entrada. */
+  motionReplay?: number;
   selectedLayerId?: string | null;
   selectedLayerIds?: string[];
   onSelectLayer?: (
@@ -95,6 +100,8 @@ export const UnifiedCompositor: React.FC<UnifiedCompositorProps> = ({
   onThumbFrame,
   interactive = false,
   test3dMode = false,
+  motionPreview = false,
+  motionReplay = 0,
   selectedLayerId = null,
   selectedLayerIds,
   onSelectLayer,
@@ -922,6 +929,17 @@ export const UnifiedCompositor: React.FC<UnifiedCompositorProps> = ({
     return { x: xs, y: ys };
   };
 
+  useLayerMotionPreview({
+    active: !isThumbnail && !paused && (!interactive || motionPreview || test3dMode),
+    replayKey: motionReplay,
+    layers: project.layers,
+    elements: layerElsRef,
+    rootRef,
+    containerScale: scale,
+    reactiveSignalRef,
+    telemetry,
+  });
+
   const renderLayerInner = (
     layer: SceneLayer,
     isTopLevel: boolean,
@@ -994,6 +1012,11 @@ export const UnifiedCompositor: React.FC<UnifiedCompositorProps> = ({
       layer.flipX || layer.flipY
         ? ` scale(${layer.flipX ? -1 : 1}, ${layer.flipY ? -1 : 1})`
         : "";
+
+    // Variáveis preenchidas por `useLayerMotionPreview` (sem elas = repouso).
+    const animates = Boolean(layer.motion || layer.reactions?.length);
+    const motionMove = animates ? " translate(var(--mx, 0px), var(--my, 0px))" : "";
+    const spin = animates ? `rotate(calc(${rotation}deg + var(--mr, 0deg))) scale(var(--ms, 1))` : `rotate(${rotation}deg)`;
 
     return (
       <div
@@ -1109,10 +1132,14 @@ export const UnifiedCompositor: React.FC<UnifiedCompositorProps> = ({
           left: `${(layer.x * 100).toFixed(3)}%`,
           top: `${(layer.y * 100).toFixed(3)}%`,
           transform: hasParallax
-            ? `translate(-50%, -50%) translate3d(calc(var(--px, 0) * ${maxPx}px), calc(var(--py, 0) * ${maxPy}px), 0) rotate(${rotation}deg)${flipScale}`
-            : `translate(-50%, -50%) rotate(${rotation}deg)${flipScale}`,
+            ? `translate(-50%, -50%) translate3d(calc(var(--px, 0) * ${maxPx}px), calc(var(--py, 0) * ${maxPy}px), 0)${motionMove} ${spin}${flipScale}`
+            : `translate(-50%, -50%)${motionMove} ${spin}${flipScale}`,
           // Never create a CSS Backdrop Root on an ancestor of a backdrop-filter glass surface
-          opacity: g.enabled ? undefined : opacity,
+          opacity: animates
+            ? `calc(${g.enabled ? 1 : opacity} * var(--mo, 1))`
+            : g.enabled
+            ? undefined
+            : opacity,
           mixBlendMode: g.enabled ? undefined : layer.blendMode,
           willChange: hasParallax && !paused ? "transform" : undefined,
           // Sala 3D: 2D layers stop hit-testing; only the edited 3D canvas opts back in

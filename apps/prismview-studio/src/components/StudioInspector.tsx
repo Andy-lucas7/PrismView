@@ -1,3 +1,4 @@
+import { MotionPanel } from "./studio/MotionPanel";
 import { NativeCompatPanel } from "./NativeCompatPanel";
 import { VideoOutputControls } from "./studio/VideoOutputControls";
 import { Select, ColorInput } from "./ui/Controls";
@@ -119,7 +120,7 @@ const BLEND_MODES: BlendModeCss[] = [
   "plus-lighter",
 ];
 
-export type InspectorMode = "LAYER" | "GLOBALS";
+export type InspectorMode = "LAYER" | "MOTION" | "GLOBALS";
 type LayerTab = "CONTENT" | "STYLE" | "TRANSFORM";
 
 export interface FxTargetRequest {
@@ -185,6 +186,8 @@ export interface StudioInspectorProps {
   onFlushSave?: () => void;
   /** Abre o Modo Espectro (camada SHADER selecionada). */
   onOpenEspectro?: () => void;
+  /** Aba "Animar": repete a entrada na prévia. */
+  onReplayMotion: () => void;
 }
 
 /** Qualidade relativa à resolução do monitor (vidro: `PrismProject.glassQuality`; 3D: `renderScale`). */
@@ -205,6 +208,7 @@ const LIGHT_QUALITY_OPTIONS: { scale: number; label: string; title: string }[] =
 
 export const StudioInspector: React.FC<StudioInspectorProps> = ({
   compatIssues = [],
+  onReplayMotion,
   project,
   mode,
   onModeChange,
@@ -4364,10 +4368,11 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
       <NativeCompatPanel issues={compatIssues} onSelectLayer={onSelectLayer} />
       {/* Top 3-Way Context Switcher */}
-      <div className="p-2.5 border-b border-white/10 grid grid-cols-2 gap-1">
+      <div className="p-2.5 border-b border-white/10 grid grid-cols-3 gap-1">
         {(
           [
             { id: "LAYER" as InspectorMode, label: "Camada", Icon: SlidersHorizontal },
+            { id: "MOTION" as InspectorMode, label: "Animar", Icon: Sparkles },
             { id: "GLOBALS" as InspectorMode, label: "Globais", Icon: Variable },
           ]
         ).map(({ id, label, Icon }) => (
@@ -4386,7 +4391,21 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
       </div>
 
       <div className="flex min-h-0 flex-1 flex-col">
-        {mode === "GLOBALS" ? renderGlobalsTab() : renderLayerTab()}
+        {mode === "GLOBALS" ? (
+          renderGlobalsTab()
+        ) : mode === "MOTION" ? (
+          <MotionPanel
+            layers={effectiveLayers}
+            onPatch={patchTarget}
+            onReplay={onReplayMotion}
+            onBeginTx={onBeginTx}
+            onCommitTx={onCommitTx}
+            onRecordStep={onRecordStep}
+            onFlushSave={onFlushSave}
+          />
+        ) : (
+          renderLayerTab()
+        )}
       </div>
     </div>
   );

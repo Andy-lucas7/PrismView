@@ -38,3 +38,7 @@ windows = { workspace = true, features = [
 [features]
 default = []
 custom-protocol = ["tauri/custom-protocol"]
+
+[dev-dependencies]
+# Só nos testes: confere que o conversor gera o schema que o motor lê.
+prism-core = { path = "../../../crates/prism-core" }
