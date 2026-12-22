@@ -26,6 +26,8 @@ pub enum DesktopAction {
     /// Demais `TouchAction` (abrir URL/app, alternar/definir global, próxima da lista...):
     /// índice na tabela de toques da cena (`SceneRenderer::touch_action`). O loop executa.
     Custom(u32),
+    /// Área de "mouse por cima"/pressionar de uma camada animada (não é toque).
+    Pointer(u32),
 }
 
 impl DesktopAction {
@@ -45,7 +47,7 @@ impl DesktopAction {
             Self::MediaPlayPause => Some(MediaCommand::PlayPause),
             Self::MediaNext => Some(MediaCommand::Next),
             Self::MediaPrev => Some(MediaCommand::Previous),
-            Self::Custom(_) => None,
+            Self::Custom(_) | Self::Pointer(_) => None,
         }
     }
 }
@@ -154,7 +156,31 @@ impl HitMap {
 
     /// Região mais ao topo que contém `p` (px físicos locais da saída).
     pub fn hit_test(&self, p: [f32; 2]) -> Option<DesktopAction> {
-        self.regions.iter().rev().find(|r| r.contains(p)).map(|r| r.action)
+        self.regions
+            .iter()
+            .rev()
+            .find(|r| !matches!(r.action, DesktopAction::Pointer(_)) && r.contains(p))
+            .map(|r| r.action)
+    }
+
+    /// Posição horizontal (0..=1) de `p` na região tocável mais ao topo (controles deslizantes).
+    pub fn fraction_at(&self, p: [f32; 2]) -> f32 {
+        self.regions
+            .iter()
+            .rev()
+            .find(|r| !matches!(r.action, DesktopAction::Pointer(_)) && r.contains(p))
+            .map_or(0.0, |r| {
+                let x = r.inv[0] * (p[0] - r.center[0]) + r.inv[2] * (p[1] - r.center[1]);
+                if r.half[0] > 0.0 { (x / r.half[0] * 0.5 + 0.5).clamp(0.0, 1.0) } else { 0.0 }
+            })
+    }
+
+    /// Camada animada mais ao topo sob `p` (índice de `DesktopAction::Pointer`).
+    pub fn pointer_at(&self, p: [f32; 2]) -> Option<u32> {
+        self.regions.iter().rev().find_map(|r| match r.action {
+            DesktopAction::Pointer(i) if r.contains(p) => Some(i),
+            _ => None,
+        })
     }
 }
 

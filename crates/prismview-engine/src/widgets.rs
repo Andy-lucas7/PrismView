@@ -125,9 +125,27 @@ pub fn monitor_for<'a>(bounds: Bounds, monitors: impl IntoIterator<Item = (&'a s
 
 /// Aplica uma ação de toque não-mídia sobre `globals`/`scene`. Devolve `true` se globais mudaram
 /// (o chamador marca `DirtyFlags::GLOBALS`). Compartilhado por wallpaper e widgets.
-pub fn apply_touch_action(action: &TouchAction, globals: &mut HashMap<String, String>, scene: Option<&mut PrismScene>) -> bool {
+pub fn apply_touch_action(
+    action: &TouchAction,
+    globals: &mut HashMap<String, String>,
+    scene: Option<&mut PrismScene>,
+    // Posição horizontal do toque na camada (controle de volume).
+    fraction: f32,
+) -> bool {
     let key = action.global_name.trim().to_lowercase();
     let new_value = match action.action_type {
+        TouchActionType::SetVolume => {
+            prism_core::volume::set(fraction);
+            None
+        }
+        TouchActionType::SetBrightness => {
+            prism_core::brightness::set(fraction);
+            None
+        }
+        TouchActionType::ToggleMute => {
+            prism_core::volume::toggle_mute();
+            None
+        }
         TouchActionType::OpenUrl => {
             if let Err(err) = crate::platform::windows::shell_open(&action.url, true) {
                 eprintln!("[prismview-engine] abrir URL: {err}");
@@ -399,7 +417,16 @@ impl WidgetRuntime {
     }
 
     /// Bindings 2D + cursor/sinais do 3D para o quadro. Sem alocação.
-    pub fn apply_signals(&mut self, snap: &SignalSnapshot, dt: f32, cursor: Option<(i32, i32)>) {
+    pub fn apply_signals(&mut self, snap: &SignalSnapshot, dt: f32, cursor: Option<(i32, i32)>, button_down: bool) {
+        if self.renderer.wants_pointer() {
+            // Click-through não aparece no `WindowFromPoint`: vale a caixa.
+            let over = cursor.and_then(|c| {
+                let bounds = (self.spec.x, self.spec.y, self.spec.width, self.spec.height);
+                local_point(c, bounds).filter(|_| self.spec.click_through || self.window.is_top_at(c.0, c.1))
+            });
+            let canvas = &self.canvas;
+            self.renderer.set_pointer(over.map(|p| (canvas, p)), button_down);
+        }
         if self.renderer.apply_signals(snap, dt) {
             self.dirty = true;
         }
@@ -416,6 +443,13 @@ impl WidgetRuntime {
                 None => (None, None),
             };
             s.set_pointers(hover, look);
+        }
+    }
+
+    /// Energia congelada: conclui a entrada para nada ficar invisível.
+    pub fn finish_motion(&mut self) {
+        if self.renderer.finish_motion() {
+            self.dirty = true;
         }
     }
 
@@ -492,11 +526,41 @@ impl WidgetRuntime {
     }
 
     /// Ação não-mídia `index` deste widget (globais da própria cena).
-    pub fn run_touch_action(&mut self, index: u32) {
+    pub fn fraction_at(&self, local: [f32; 2]) -> f32 {
+        self.canvas.hits.fraction_at(local)
+    }
+
+    pub fn wants_weather(&self) -> bool {
+        self.renderer.wants_weather()
+    }
+
+    /// App (`OPEN_APP`) do botão sob `local`, para abrir um arquivo solto nele.
+    pub fn open_app_at(&self, local: [f32; 2]) -> Option<String> {
+        let DesktopAction::Custom(index) = SceneRenderer::hit_test(&self.canvas, local)? else {
+            return None;
+        };
+        let action = self.renderer.touch_action(index)?;
+        (action.action_type == TouchActionType::OpenApp).then(|| action.target_exec.clone())
+    }
+
+    pub fn weather_changed(&mut self) {
+        if self.renderer.mark_dirty(prism_core::schema::DirtyFlags::WEATHER) {
+            self.dirty = true;
+        }
+    }
+
+    /// Redesenha se a cena lê os medidores (volume recém-alterado).
+    pub fn meters_changed(&mut self) {
+        if self.renderer.mark_dirty(prism_core::schema::DirtyFlags::SYSTEM_METERS) {
+            self.dirty = true;
+        }
+    }
+
+    pub fn run_touch_action(&mut self, index: u32, fraction: f32) {
         let Some(action) = self.renderer.touch_action(index).cloned() else {
             return;
         };
-        if apply_touch_action(&action, &mut self.globals, Some(&mut self.scene))
+        if apply_touch_action(&action, &mut self.globals, Some(&mut self.scene), fraction)
             && self.renderer.mark_dirty(prism_core::schema::DirtyFlags::GLOBALS)
         {
             self.dirty = true;

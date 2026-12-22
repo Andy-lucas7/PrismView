@@ -36,6 +36,21 @@ unsafe fn is_desktop_host(hwnd: HWND) -> bool {
     !hwnd.is_invalid() && (class_is(hwnd, "Progman") || class_is(hwnd, "WorkerW"))
 }
 
+/// Só a classe da janela sob o ponto (sem perguntar nada ao Explorer): para "mouse por cima".
+pub(crate) fn over_desktop(x: i32, y: i32) -> bool {
+    unsafe {
+        let hwnd = WindowFromPoint(POINT { x, y });
+        if hwnd.is_invalid() {
+            return false;
+        }
+        if class_is(hwnd, "SysListView32") {
+            let defview = GetAncestor(hwnd, GA_PARENT);
+            return class_is(defview, "SHELLDLL_DefView") && is_desktop_host(GetAncestor(defview, GA_PARENT));
+        }
+        ["SHELLDLL_DefView", "Progman", "WorkerW", "PrismViewWallpaperSurface"].iter().any(|c| class_is(hwnd, c))
+    }
+}
+
 /// Classifica `(x, y)` em pixels físicos do desktop virtual. Chamar fora do loop de render
 /// (pode esperar até `HOT_ITEM_TIMEOUT_MS` pelo Explorer).
 pub(crate) fn classify_point(x: i32, y: i32) -> DesktopPoint {

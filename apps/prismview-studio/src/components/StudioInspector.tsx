@@ -1,3 +1,6 @@
+import { MotionPanel } from "./studio/MotionPanel";
+import { StyleControls } from "./studio/StyleControls";
+import { WeatherSettings } from "./studio/WeatherSettings";
 import { NativeCompatPanel } from "./NativeCompatPanel";
 import { VideoOutputControls } from "./studio/VideoOutputControls";
 import { Select, ColorInput } from "./ui/Controls";
@@ -119,7 +122,7 @@ const BLEND_MODES: BlendModeCss[] = [
   "plus-lighter",
 ];
 
-export type InspectorMode = "LAYER" | "GLOBALS";
+export type InspectorMode = "LAYER" | "MOTION" | "GLOBALS";
 type LayerTab = "CONTENT" | "STYLE" | "TRANSFORM";
 
 export interface FxTargetRequest {
@@ -185,6 +188,8 @@ export interface StudioInspectorProps {
   onFlushSave?: () => void;
   /** Abre o Modo Espectro (camada SHADER selecionada). */
   onOpenEspectro?: () => void;
+  /** Aba "Animar": repete a entrada na prévia. */
+  onReplayMotion: () => void;
 }
 
 /** Qualidade relativa à resolução do monitor (vidro: `PrismProject.glassQuality`; 3D: `renderScale`). */
@@ -205,6 +210,7 @@ const LIGHT_QUALITY_OPTIONS: { scale: number; label: string; title: string }[] =
 
 export const StudioInspector: React.FC<StudioInspectorProps> = ({
   compatIssues = [],
+  onReplayMotion,
   project,
   mode,
   onModeChange,
@@ -639,6 +645,7 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
 
     return (
       <div className="flex-1 overflow-y-auto p-4 space-y-3">
+        <WeatherSettings />
         {isWidget && (
           <div className="space-y-3 pb-3 border-b border-white/10">
             <div className="space-y-2">
@@ -1703,6 +1710,8 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                 </>
               )}
 
+              <StyleControls layer={selectedLayer} onPatch={patchTarget} {...sliderHandlers} />
+
               {selectedLayer.kind === "PROGRESS" && selectedLayer.progress && (
                 <>
                   <div className="space-y-1.5">
@@ -1719,6 +1728,10 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                           { id: "CPU" as const, label: "Uso de CPU" },
                           { id: "RAM" as const, label: "Uso de RAM" },
                           { id: "BATTERY" as const, label: "Bateria" },
+                          { id: "GPU" as const, label: "Uso de GPU" },
+                          { id: "DISK" as const, label: "Disco" },
+                          { id: "VOLUME" as const, label: "Volume" },
+                          { id: "BRIGHTNESS" as const, label: "Brilho" },
                         ]
                       ).map((src) => {
                         const active =
@@ -4286,6 +4299,9 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                     <option value="TOGGLE_GLOBAL">Alternar Variável (liga/desliga)</option>
                     <option value="SET_GLOBAL">Definir Variável</option>
                     <option value="NEXT_GLOBAL_LIST">Próximo Valor da Lista</option>
+                    <option value="SET_VOLUME">Volume (toque na posição)</option>
+                    <option value="TOGGLE_MUTE">Ligar / desligar mudo</option>
+                    <option value="SET_BRIGHTNESS">Brilho (toque na posição)</option>
                   </Select>
                 </label>
                 {!isMulti && (() => {
@@ -4308,7 +4324,15 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                     </label>
                   );
                   if (action === "OPEN_URL") return field("clickUrl", "URL", "https://…");
-                  if (action === "OPEN_APP") return field("clickTarget", "Caminho", "C:/Programas/app.exe");
+                  if (action === "OPEN_APP")
+                    return (
+                      <>
+                        {field("clickTarget", "Caminho", "C:/Programas/app.exe")}
+                        <p className="text-[10px] text-[#71717A]">
+                          No widget, soltar um arquivo sobre este botão o abre neste app (só .exe).
+                        </p>
+                      </>
+                    );
                   if (action === "TOGGLE_GLOBAL" || action === "NEXT_GLOBAL_LIST")
                     return field("clickGlobal", "Variável", "nome");
                   if (action === "SET_GLOBAL")
@@ -4364,10 +4388,11 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
       <NativeCompatPanel issues={compatIssues} onSelectLayer={onSelectLayer} />
       {/* Top 3-Way Context Switcher */}
-      <div className="p-2.5 border-b border-white/10 grid grid-cols-2 gap-1">
+      <div className="p-2.5 border-b border-white/10 grid grid-cols-3 gap-1">
         {(
           [
             { id: "LAYER" as InspectorMode, label: "Camada", Icon: SlidersHorizontal },
+            { id: "MOTION" as InspectorMode, label: "Animar", Icon: Sparkles },
             { id: "GLOBALS" as InspectorMode, label: "Globais", Icon: Variable },
           ]
         ).map(({ id, label, Icon }) => (
@@ -4386,7 +4411,21 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
       </div>
 
       <div className="flex min-h-0 flex-1 flex-col">
-        {mode === "GLOBALS" ? renderGlobalsTab() : renderLayerTab()}
+        {mode === "GLOBALS" ? (
+          renderGlobalsTab()
+        ) : mode === "MOTION" ? (
+          <MotionPanel
+            layers={effectiveLayers}
+            onPatch={patchTarget}
+            onReplay={onReplayMotion}
+            onBeginTx={onBeginTx}
+            onCommitTx={onCommitTx}
+            onRecordStep={onRecordStep}
+            onFlushSave={onFlushSave}
+          />
+        ) : (
+          renderLayerTab()
+        )}
       </div>
     </div>
   );

@@ -32,7 +32,21 @@ pub(crate) fn build_telemetry_snapshot(
         battery_percent: bat,
         battery_charging: charging,
         media,
+        meters: sample_meters(),
+        weather: prism_core::weather::cached(),
     }
+}
+
+/// GPU, VRAM, rede e disco para as fórmulas da prévia (mesma medição do motor).
+fn sample_meters() -> prism_core::sysmetrics::Meters {
+    static METERS: std::sync::Mutex<Option<prism_core::sysmetrics::SystemMeters>> = std::sync::Mutex::new(None);
+    let Ok(mut meters) = METERS.lock() else {
+        return Default::default();
+    };
+    if meters.is_none() {
+        *meters = prism_core::sysmetrics::SystemMeters::open();
+    }
+    meters.as_mut().map(|m| m.sample()).unwrap_or_default()
 }
 
 pub(crate) fn reconcile_monitors(app: &AppHandle, state: &SharedState) {

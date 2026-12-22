@@ -162,6 +162,10 @@ pub enum ShapeKind {
     Line,
     Bar,
     Ring,
+    /// Anel de progresso: trilho + arco até `progress_expr` %.
+    Gauge,
+    /// Barras do espectro de áudio do sistema.
+    Spectrum,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -210,6 +214,11 @@ pub enum TouchActionType {
     MediaNext,
     MediaPrev,
     OpenPrismView,
+    /// Volume = posição horizontal do toque na camada.
+    SetVolume,
+    ToggleMute,
+    /// Brilho = posição horizontal do toque na camada.
+    SetBrightness,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
@@ -677,11 +686,95 @@ pub struct LayerNode {
     /// Efeito WGSL quando `kind == Shader`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shader: Option<ShaderEffect>,
+    /// Animações de entrada, contínua, mouse por cima e pressionar.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub motion: Option<LayerMotion>,
     /// Reprodução de camadas `Video` (FPS e altura de decodificação).
     #[serde(default, skip_serializing_if = "VideoPlayback::is_default")]
     pub video: VideoPlayback,
     #[serde(default)]
     pub children: Vec<LayerNode>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum EnterPreset {
+    #[default]
+    Fade,
+    Rise,
+    Drop,
+    Scale,
+    SlideLeft,
+    SlideRight,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum LoopPreset {
+    #[default]
+    Float,
+    Breathe,
+    Pulse,
+    Swing,
+    Spin,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct EnterMotion {
+    pub preset: EnterPreset,
+    pub duration_ms: f32,
+    pub delay_ms: f32,
+}
+
+impl Default for EnterMotion {
+    fn default() -> Self {
+        Self { preset: EnterPreset::Fade, duration_ms: 420.0, delay_ms: 0.0 }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct LoopMotion {
+    pub preset: LoopPreset,
+    pub period_ms: f32,
+    /// px (FLOAT), escala (BREATHE), opacidade (PULSE) ou graus (SWING); 0 = padrão do preset.
+    pub amount: f32,
+}
+
+impl Default for LoopMotion {
+    fn default() -> Self {
+        Self { preset: LoopPreset::Float, period_ms: 4000.0, amount: 0.0 }
+    }
+}
+
+/// Estado atingido com o mouse por cima ou pressionado.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct PointerMotion {
+    pub scale: f32,
+    pub offset_y: f32,
+    pub rotation_deg: f32,
+    pub opacity: f32,
+}
+
+impl Default for PointerMotion {
+    fn default() -> Self {
+        Self { scale: 1.0, offset_y: 0.0, rotation_deg: 0.0, opacity: 1.0 }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LayerMotion {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub enter: Option<EnterMotion>,
+    #[serde(rename = "loop", skip_serializing_if = "Option::is_none")]
+    pub idle: Option<LoopMotion>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hover: Option<PointerMotion>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub press: Option<PointerMotion>,
 }
 
 fn new_id() -> String {
@@ -778,6 +871,7 @@ impl Default for LayerNode {
             scene3d: None,
             fill_parent: false,
             shader: None,
+            motion: None,
             video: VideoPlayback::default(),
             children: Vec::new(),
         }
@@ -1318,6 +1412,8 @@ impl DirtyFlags {
     pub const POINTER: Self = Self(1 << 6);
     pub const GEOMETRY: Self = Self(1 << 7);
     pub const BACKGROUND: Self = Self(1 << 8);
+    /// GPU, VRAM, rede e disco (amostrados só quando alguma fórmula os lê).
+    pub const SYSTEM_METERS: Self = Self(1 << 9);
     pub const FULL_REBUILD: Self = Self(0xFFFF_FFFF);
 
     pub fn is_empty(self) -> bool {

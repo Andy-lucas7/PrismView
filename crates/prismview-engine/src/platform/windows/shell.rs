@@ -74,6 +74,46 @@ fn validate_open_app_target(target: &str) -> PlatformResult<()> {
     Ok(())
 }
 
+/// Programas que executam o arquivo recebido como argumento: não recebem arquivo solto.
+const SCRIPT_HOSTS: [&str; 9] = ["cmd", "powershell", "pwsh", "wscript", "cscript", "mshta", "rundll32", "regsvr32", "conhost"];
+
+/// Abre `file` com o app do botão. O arquivo só vai como argumento; nunca é executado por nós.
+pub fn shell_open_with(app: &str, file: &std::path::Path) -> PlatformResult<()> {
+    validate_open_app_target(app)?;
+    let app_path = std::path::PathBuf::from(app.trim().replace('/', "\\"));
+    let is_exe = app_path.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe"));
+    let hosts_scripts = app_path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .is_none_or(|s| SCRIPT_HOSTS.iter().any(|h| s.eq_ignore_ascii_case(h)));
+    if !is_exe || hosts_scripts {
+        return Err(PlatformError::Os(format!("o app não recebe arquivos soltos ({app})")));
+    }
+    let file_text = file.to_string_lossy();
+    if !file.is_absolute() || file_text.starts_with("\\\\") || file_text.contains('"') || !file.exists() {
+        return Err(PlatformError::Os("arquivo solto recusado".into()));
+    }
+    let wide = |s: &str| s.encode_utf16().chain(std::iter::once(0)).collect::<Vec<u16>>();
+    let target = wide(&app_path.to_string_lossy());
+    let params = wide(&format!("\"{file_text}\""));
+    // SAFETY: as duas strings terminam em NUL e vivem até o fim da chamada.
+    let result = unsafe {
+        ShellExecuteW(
+            HWND::default(),
+            w!("open"),
+            PCWSTR(target.as_ptr()),
+            PCWSTR(params.as_ptr()),
+            PCWSTR::null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    if result.0 as isize > 32 {
+        Ok(())
+    } else {
+        Err(PlatformError::Os(format!("ShellExecuteW falhou ({})", result.0 as isize)))
+    }
+}
+
 /// Abre ou traz ao primeiro plano o `prismview-studio.exe` (ao lado do executável da engine).
 pub fn open_studio() -> PlatformResult<()> {
     // 1) Se o Studio já estiver aberto, apenas restaura e foca a janela existente.

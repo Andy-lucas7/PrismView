@@ -1,3 +1,5 @@
+import { useLayerMotionPreview } from "../hooks/useLayerMotionPreview";
+import { SpectrumBars } from "./SpectrumBars";
 import React, { Suspense, useCallback, useEffect, useId, useRef, useState } from "react";
 import {
   BUILTIN_SVG_ICONS,
@@ -57,6 +59,10 @@ export interface UnifiedCompositorProps {
   onThumbFrame?: (layerId: string, el: HTMLCanvasElement | HTMLVideoElement) => void;
   interactive?: boolean;
   test3dMode?: boolean;
+  /** Toca entrada/loop/hover/reações das camadas no editor (aba "Animar"). */
+  motionPreview?: boolean;
+  /** Muda para repetir a entrada. */
+  motionReplay?: number;
   selectedLayerId?: string | null;
   selectedLayerIds?: string[];
   onSelectLayer?: (
@@ -95,6 +101,8 @@ export const UnifiedCompositor: React.FC<UnifiedCompositorProps> = ({
   onThumbFrame,
   interactive = false,
   test3dMode = false,
+  motionPreview = false,
+  motionReplay = 0,
   selectedLayerId = null,
   selectedLayerIds,
   onSelectLayer,
@@ -127,7 +135,7 @@ export const UnifiedCompositor: React.FC<UnifiedCompositorProps> = ({
   const [now, setNow] = useState<Date>(() => (isThumbnail ? HUB_MOCK_NOW : new Date()));
   /** Miniatura `still`: tudo parado; vídeo/3D viram imagem em cache; vidro só em CSS (sem WebGL). */
   const lite = isThumbnail && thumbnailTier !== "full";
-  const fxWeather = isThumbnail ? HUB_MOCK_WEATHER : undefined;
+  const fxWeather = isThumbnail ? HUB_MOCK_WEATHER : telemetry.weather ?? undefined;
   const [fontRev, setFontRev] = useState(0);
   // Variáveis alteradas por toque (fora do editor): valem até o projeto trazer outras.
   const [clickedGlobals, setClickedGlobals] = useState<Record<string, string>>({});
@@ -922,6 +930,17 @@ export const UnifiedCompositor: React.FC<UnifiedCompositorProps> = ({
     return { x: xs, y: ys };
   };
 
+  useLayerMotionPreview({
+    active: !isThumbnail && !paused && (!interactive || motionPreview || test3dMode),
+    replayKey: motionReplay,
+    layers: project.layers,
+    elements: layerElsRef,
+    rootRef,
+    containerScale: scale,
+    reactiveSignalRef,
+    telemetry,
+  });
+
   const renderLayerInner = (
     layer: SceneLayer,
     isTopLevel: boolean,
@@ -994,6 +1013,11 @@ export const UnifiedCompositor: React.FC<UnifiedCompositorProps> = ({
       layer.flipX || layer.flipY
         ? ` scale(${layer.flipX ? -1 : 1}, ${layer.flipY ? -1 : 1})`
         : "";
+
+    // Variáveis preenchidas por `useLayerMotionPreview` (sem elas = repouso).
+    const animates = Boolean(layer.motion || layer.reactions?.length);
+    const motionMove = animates ? " translate(var(--mx, 0px), var(--my, 0px))" : "";
+    const spin = animates ? `rotate(calc(${rotation}deg + var(--mr, 0deg))) scale(var(--ms, 1))` : `rotate(${rotation}deg)`;
 
     return (
       <div
@@ -1109,10 +1133,14 @@ export const UnifiedCompositor: React.FC<UnifiedCompositorProps> = ({
           left: `${(layer.x * 100).toFixed(3)}%`,
           top: `${(layer.y * 100).toFixed(3)}%`,
           transform: hasParallax
-            ? `translate(-50%, -50%) translate3d(calc(var(--px, 0) * ${maxPx}px), calc(var(--py, 0) * ${maxPy}px), 0) rotate(${rotation}deg)${flipScale}`
-            : `translate(-50%, -50%) rotate(${rotation}deg)${flipScale}`,
+            ? `translate(-50%, -50%) translate3d(calc(var(--px, 0) * ${maxPx}px), calc(var(--py, 0) * ${maxPy}px), 0)${motionMove} ${spin}${flipScale}`
+            : `translate(-50%, -50%)${motionMove} ${spin}${flipScale}`,
           // Never create a CSS Backdrop Root on an ancestor of a backdrop-filter glass surface
-          opacity: g.enabled ? undefined : opacity,
+          opacity: animates
+            ? `calc(${g.enabled ? 1 : opacity} * var(--mo, 1))`
+            : g.enabled
+            ? undefined
+            : opacity,
           mixBlendMode: g.enabled ? undefined : layer.blendMode,
           willChange: hasParallax && !paused ? "transform" : undefined,
           // Sala 3D: 2D layers stop hit-testing; only the edited 3D canvas opts back in
@@ -1437,12 +1465,45 @@ export const UnifiedCompositor: React.FC<UnifiedCompositorProps> = ({
             ratio = Math.max(0, Math.min(1, telemetry.cpu_percent / 100));
           } else if (src === "RAM") {
             ratio = Math.max(0, Math.min(1, telemetry.ram_percent / 100));
+          } else if (src === "GPU") {
+            ratio = Math.max(0, Math.min(1, (telemetry.gpu_percent ?? 0) / 100));
+          } else if (src === "DISK") {
+            ratio = Math.max(0, Math.min(1, (telemetry.disk_percent ?? 0) / 100));
+          } else if (src === "VOLUME") {
+            ratio = Math.max(0, Math.min(1, (telemetry.volume_percent ?? 50) / 100));
+          } else if (src === "BRIGHTNESS") {
+            ratio = Math.max(0, Math.min(1, (telemetry.brightness_percent ?? 50) / 100));
           } else if (src === "BATTERY") {
             ratio = Math.max(0, Math.min(1, telemetry.battery_percent / 100));
           }
           const trackBg = colorWithAlpha(layer.progress.trackColor, layer.progress.trackAlpha);
           const fillBg = colorWithAlpha(layer.progress.fillColor, layer.progress.fillAlpha);
           const radius = `${layer.progress.borderRadius * containerScale}px`;
+          if (layer.progress.style === "RING") {
+            const side = Math.max(4, Math.min(wPx, hPx));
+            const t = Math.min(side / 2, (layer.progress.thickness ?? 12) * containerScale);
+            const r = (side - t) / 2;
+            const c = 2 * Math.PI * r;
+            return (
+              <svg width={wPx} height={hPx} className="pointer-events-none block" style={{ opacity: g.enabled ? opacity : undefined }}>
+                <circle cx={wPx / 2} cy={hPx / 2} r={r} fill="none" stroke={trackBg} strokeWidth={t} />
+                {ratio > 0 && (
+                  <circle
+                    cx={wPx / 2}
+                    cy={hPx / 2}
+                    r={r}
+                    fill="none"
+                    stroke={fillBg}
+                    strokeWidth={t}
+                    strokeLinecap="round"
+                    strokeDasharray={`${c * ratio} ${c}`}
+                    transform={`rotate(-90 ${wPx / 2} ${hPx / 2})`}
+                    style={{ transition: "stroke-dasharray 320ms linear" }}
+                  />
+                )}
+              </svg>
+            );
+          }
           return (
             <div
               style={{
@@ -1465,6 +1526,41 @@ export const UnifiedCompositor: React.FC<UnifiedCompositorProps> = ({
                 }}
               />
             </div>
+          );
+        })()}
+
+        {layer.kind === "SHAPE" && layer.shape && (() => {
+          const s = layer.shape;
+          const color = colorWithAlpha(fxStr("color", s.color), s.colorAlpha);
+          if (s.type === "SPECTRUM") {
+            return (
+              <SpectrumBars
+                signalRef={reactiveSignalRef}
+                width={wPx}
+                height={hPx}
+                radius={s.radius * containerScale}
+                background={
+                  s.color2
+                    ? `linear-gradient(${s.gradientAngle ?? 0}deg, ${color}, ${colorWithAlpha(s.color2, s.colorAlpha)})`
+                    : color
+                }
+              />
+            );
+          }
+          return (
+            <div
+              className="pointer-events-none"
+              style={{
+                width: `${wPx}px`,
+                height: `${hPx}px`,
+                opacity: g.enabled ? opacity : undefined,
+                background: s.color2
+                  ? `linear-gradient(${s.gradientAngle ?? 90}deg, ${color}, ${colorWithAlpha(s.color2, s.colorAlpha)})`
+                  : color,
+                borderRadius: s.type === "RECT" ? `${s.radius * containerScale}px` : `${Math.min(wPx, hPx) / 2}px`,
+                boxShadow: s.strokeWidth > 0 ? `inset 0 0 0 ${s.strokeWidth * containerScale}px ${s.strokeColor}` : undefined,
+              }}
+            />
           );
         })()}
 
@@ -1546,6 +1642,19 @@ export const UnifiedCompositor: React.FC<UnifiedCompositorProps> = ({
                 ? `0 2px ${layer.text.shadowBlur}px rgba(0,0,0,${(0.65 * glyphAlpha).toFixed(3)})`
                 : undefined,
           };
+          // Contorno e gradiente do texto (no motor: máscara deslocada e gradiente no quad).
+          const outline = (layer.text.strokeWidth ?? 0) * containerScale;
+          if (outline > 0) {
+            baseTextStyle.WebkitTextStroke = `${outline * 2}px ${layer.text.strokeColor ?? "#000000"}`;
+            baseTextStyle.paintOrder = "stroke fill";
+          }
+          if (layer.text.color2 && !g.enabled) {
+            baseTextStyle.backgroundImage = `linear-gradient(${layer.text.gradientAngle ?? 90}deg, ${fillRgba}, ${colorWithAlpha(layer.text.color2, layer.text.colorAlpha ?? 1)})`;
+            baseTextStyle.backgroundClip = "text";
+            baseTextStyle.WebkitBackgroundClip = "text";
+            baseTextStyle.WebkitTextFillColor = "transparent";
+            baseTextStyle.textShadow = undefined;
+          }
 
           if (g.enabled && textMode === "PILL") {
             const padX = Math.max(12 * containerScale, scaledFont * 0.34);

@@ -44,6 +44,7 @@ import {
   Upload,
   X,
   Rainbow,
+  Square,
 } from "lucide-react";
 import {
   createBindingForPart,
@@ -152,7 +153,8 @@ const ADD_LAYER_BUTTONS: { kind: LayerKind; label: string; Icon: React.Component
   { kind: "SVG", label: "SVG / ícone", Icon: Shapes },
   { kind: "TEXT", label: "texto / ƒx", Icon: Type },
   { kind: "GLASS", label: "vidro", Icon: Sparkles },
-  { kind: "PROGRESS", label: "barra", Icon: Layers },
+  { kind: "PROGRESS", label: "barra ou anel", Icon: Layers },
+  { kind: "SHAPE", label: "forma", Icon: Square },
   { kind: "SCENE_3D", label: "modelo 3D", Icon: Box },
   { kind: "SHADER", label: "efeito (Modo Espectro)", Icon: Rainbow },
   { kind: "GROUP", label: "grupo", Icon: FolderPlus },
@@ -261,6 +263,7 @@ export const StudioEditor: React.FC<StudioEditorProps> = ({
     "Segoe UI",
   ]);
   const [inspectorMode, setInspectorMode] = useState<InspectorMode>("LAYER");
+  const [motionReplay, setMotionReplay] = useState(0);
   const [widgetPickerOpen, setWidgetPickerOpen] = useState(false);
   // Painel único (propriedades + camadas): aberto/recolhido lembrado entre sessões.
   // Modo Espectro (efeitos WGSL): painel à esquerda do canvas, só monta enquanto aberto.
@@ -319,6 +322,16 @@ export const StudioEditor: React.FC<StudioEditorProps> = ({
     };
   }, []);
 
+  // Clima só é consultado enquanto o projeto aberto o usa.
+  const usesWeather = useMemo(() => /\bwi\(/.test(JSON.stringify(project)), [project]);
+  useEffect(() => {
+    if (!usesWeather || !isTauriRuntime()) return;
+    const refresh = () => void invokeCmd("refresh_weather").catch(() => {});
+    refresh();
+    const timer = window.setInterval(refresh, 60_000);
+    return () => window.clearInterval(timer);
+  }, [usesWeather]);
+
   const reactiveNeeds = useMemo(() => {
     let audio = false;
     let keyboard = false;
@@ -335,6 +348,11 @@ export const StudioEditor: React.FC<StudioEditorProps> = ({
             }
           }
         }
+        for (const r of l.reactions ?? []) {
+          if (r.source.startsWith("AUDIO_")) audio = true;
+          else if (r.source === "KEY_PULSE") keyboard = true;
+        }
+        if (l.kind === "SHAPE" && l.shape?.type === "SPECTRUM") audio = true;
         if (l.kind === "SHADER" && l.shader) {
           const needs = espectroNeeds(l.shader.code);
           audio ||= needs.audio;
@@ -2587,6 +2605,8 @@ export const StudioEditor: React.FC<StudioEditorProps> = ({
             telemetry={telemetry}
             interactive
             test3dMode={test3dMode}
+            motionPreview={inspectorMode === "MOTION"}
+            motionReplay={motionReplay}
             reactiveSignalRef={studioReactiveRef}
             subscribeReactiveTick={subscribeStudioReactiveTick}
             selectedLayerId={selectedLayer?.id ?? null}
@@ -2887,6 +2907,7 @@ export const StudioEditor: React.FC<StudioEditorProps> = ({
         properties={
       <StudioInspector
         compatIssues={compatIssues}
+        onReplayMotion={() => setMotionReplay((n) => n + 1)}
         project={project}
         mode={inspectorMode}
         onModeChange={setInspectorMode}

@@ -69,6 +69,10 @@ pub struct LiveTelemetryDto {
     pub battery_percent: u8,
     pub battery_charging: bool,
     pub media: LiveMediaDto,
+    #[serde(flatten)]
+    pub meters: prism_core::sysmetrics::Meters,
+    /// Só o que já está em cache (a consulta é pedida por `refresh_weather`).
+    pub weather: Option<prism_core::fx::WeatherTelemetry>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -568,6 +572,23 @@ fn dismiss_legacy_migration_notice(state: tauri::State<'_, SharedState>) -> Resu
 }
 
 #[tauri::command]
+fn get_weather_city() -> Option<String> {
+    prism_core::weather::city()
+}
+
+/// Cidade vazia desliga o clima.
+#[tauri::command]
+fn set_weather_city(city: String) -> Result<(), String> {
+    prism_core::weather::set_city(Some(&city)).map_err(|e| e.to_string())
+}
+
+/// Atualiza o clima (no máximo a cada 30 min) enquanto a prévia tem `$wi(...)$`.
+#[tauri::command]
+fn refresh_weather() {
+    let _ = prism_core::weather::current();
+}
+
+#[tauri::command]
 fn get_live_telemetry(state: tauri::State<'_, SharedState>) -> Result<LiveTelemetryDto, String> {
     let media_cache = {
         let st = state.lock().map_err(|e| e.to_string())?;
@@ -791,6 +812,9 @@ pub fn run() {
             espectro::export_prismfx,
             espectro::save_espectro_texture,
             get_live_telemetry,
+            get_weather_city,
+            set_weather_city,
+            refresh_weather,
             media_control,
             click_open::open_click_target,
             set_studio_reactive_sensors,
@@ -968,8 +992,8 @@ mod tests {
             bass_wave[i] = (2.0 * std::f32::consts::PI * 187.5 * t).sin() * 0.8;
             treble_wave[i] = (2.0 * std::f32::consts::PI * 6000.0 * t).sin() * 0.8;
         }
-        let (b1, _m1, t1, l1) = reactive_sensors::compute_fft_bands(&bass_wave, sr);
-        let (b2, _m2, t2, l2) = reactive_sensors::compute_fft_bands(&treble_wave, sr);
+        let (b1, _m1, t1, l1, _) = reactive_sensors::compute_fft_bands(&bass_wave, sr);
+        let (b2, _m2, t2, l2, _) = reactive_sensors::compute_fft_bands(&treble_wave, sr);
         assert!(b1 > t1 && b1 > 0.25);
         assert!(t2 > b2 && t2 > 0.25);
         assert!(l1 > 0.2 && l2 > 0.2);

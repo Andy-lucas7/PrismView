@@ -34,6 +34,8 @@ pub struct ReactiveSignalDto {
     pub level: f32,
     pub key_pulse: f32,
     pub typing_energy: f32,
+    /// 32 barras logarítmicas (forma "Visualizador").
+    pub spectrum: [f32; 32],
 }
 
 impl ReactiveSignalDto {
@@ -53,6 +55,7 @@ struct AudioBands {
     mid: f32,
     treble: f32,
     level: f32,
+    spectrum: [f32; 32],
 }
 
 pub struct ReactiveSensorsHandle {
@@ -77,6 +80,7 @@ impl ReactiveSensorsHandle {
                 dto.mid = b.mid;
                 dto.treble = b.treble;
                 dto.level = b.level;
+                dto.spectrum = b.spectrum;
             }
         }
         if include_keyboard {
@@ -112,7 +116,7 @@ const FFT_N: usize = 256;
 
 /// Pure-Rust zero-allocation 256-point Radix-2 Cooley-Tukey FFT.
 /// Returns normalized `(bass, mid, treble, rms_level)` in `0.0..=1.0`.
-pub fn compute_fft_bands(samples: &[f32; FFT_N], sample_rate: u32) -> (f32, f32, f32, f32) {
+pub fn compute_fft_bands(samples: &[f32; FFT_N], sample_rate: u32) -> (f32, f32, f32, f32, [f32; 32]) {
     let mut re = [0.0f32; FFT_N];
     let mut im = [0.0f32; FFT_N];
     let mut sum_sq = 0.0f32;
@@ -225,7 +229,17 @@ pub fn compute_fft_bands(samples: &[f32; FFT_N], sample_rate: u32) -> (f32, f32,
     let rms = (sum_sq / FFT_N as f32).sqrt();
     let level = norm(rms, 4.2);
 
-    (bass, mid, treble, level)
+    // Barras log 30 Hz..16 kHz (como o motor); nos graves várias dividem o mesmo bin.
+    let mut spectrum = [0.0f32; 32];
+    let edge = |i: usize| 30.0 * (16_000.0f32 / 30.0).powf(i as f32 / 32.0);
+    for (i, bar) in spectrum.iter_mut().enumerate() {
+        let first = ((edge(i) / bin_hz) as usize).clamp(1, FFT_N / 2 - 1);
+        let last = ((edge(i + 1) / bin_hz) as usize).clamp(first + 1, FFT_N / 2);
+        let peak = (first..last).map(|b| (re[b] * re[b] + im[b] * im[b]).sqrt() * inv_n).fold(0.0f32, f32::max);
+        *bar = norm(peak, 8.0);
+    }
+
+    (bass, mid, treble, level, spectrum)
 }
 
 const WAVE_FORMAT_PCM: u16 = 1;
@@ -293,6 +307,7 @@ unsafe fn run_wasapi_loopback_session(
     let mut smooth_m = 0.0f32;
     let mut smooth_t = 0.0f32;
     let mut smooth_l = 0.0f32;
+    let mut smooth_bars = [0.0f32; 32];
 
     while !stop.load(Ordering::Relaxed) && enabled.load(Ordering::Relaxed) {
         let mut got_audio = false;
@@ -352,7 +367,7 @@ unsafe fn run_wasapi_loopback_session(
             let _ = capture.ReleaseBuffer(num_frames);
         }
 
-        let (tb, tm, tt, tl) = if got_audio {
+        let (tb, tm, tt, tl, bars) = if got_audio {
             // Unroll ring into chronological order for accurate FFT
             let mut ordered = [0.0f32; FFT_N];
             for i in 0..FFT_N {
@@ -360,7 +375,7 @@ unsafe fn run_wasapi_loopback_session(
             }
             compute_fft_bands(&ordered, sample_rate)
         } else {
-            (0.0, 0.0, 0.0, 0.0)
+            (0.0, 0.0, 0.0, 0.0, [0.0; 32])
         };
 
         // Fast attack (0.58) / smooth release (0.20) for organic visual reactivity
@@ -377,12 +392,16 @@ unsafe fn run_wasapi_loopback_session(
         smooth_m = env(smooth_m, tm);
         smooth_t = env(smooth_t, tt);
         smooth_l = env(smooth_l, tl);
+        for (smooth, target) in smooth_bars.iter_mut().zip(bars) {
+            *smooth = env(*smooth, target);
+        }
 
         if let Ok(mut guard) = bands_out.lock() {
             guard.bass = (smooth_b * 1000.0).round() / 1000.0;
             guard.mid = (smooth_m * 1000.0).round() / 1000.0;
             guard.treble = (smooth_t * 1000.0).round() / 1000.0;
             guard.level = (smooth_l * 1000.0).round() / 1000.0;
+            guard.spectrum = smooth_bars.map(|v| (v * 100.0).round() / 100.0);
         }
 
         thread::sleep(Duration::from_millis(20));

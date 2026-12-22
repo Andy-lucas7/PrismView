@@ -16,6 +16,7 @@ pub struct SystemTelemetry {
     /// RAM usada/total em GB (`rm(ram_gb)` / `rm(ram_total_gb)`).
     pub ram_used_gb: f32,
     pub ram_total_gb: f32,
+    pub meters: crate::sysmetrics::Meters,
 }
 
 impl Default for SystemTelemetry {
@@ -31,6 +32,7 @@ impl Default for SystemTelemetry {
             hostname: std::env::var("COMPUTERNAME").unwrap_or_else(|_| "Windows".to_string()),
             ram_used_gb: 0.0,
             ram_total_gb: 0.0,
+            meters: Default::default(),
         }
     }
 }
@@ -180,7 +182,7 @@ pub struct MediaTelemetry {
     pub updated_at_ms: f64,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct WeatherTelemetry {
     pub temp_c: Option<f32>,
     pub condition: String,
@@ -576,7 +578,7 @@ impl FxEngine {
         deps.insert(Self::eval_f32(&layer.crystal.contrast, ctx).deps);
         deps.insert(Self::eval_f32(&layer.crystal.saturation, ctx).deps);
         deps.insert(Self::eval_string(&layer.crystal.tint_rgba, ctx).deps);
-        if layer.kind == LayerKind::Shape && layer.shape_kind == ShapeKind::Bar {
+        if layer.kind == LayerKind::Shape && matches!(layer.shape_kind, ShapeKind::Bar | ShapeKind::Gauge) {
             deps.insert(Self::eval_text(&layer.progress_expr, ctx).deps);
         }
         if layer.parallax.mouse_strength.abs() > 1e-4 || layer.parallax.tilt_max_deg.abs() > 1e-4 {
@@ -1385,6 +1387,9 @@ impl<'a> Parser<'a> {
 
     fn eval_sys(&mut self, name: &str, k: &str) -> KVal {
         self.deps.insert(DirtyFlags::SYSTEM_METRICS);
+        if matches!(k, "gpu" | "vram_gb" | "net_down" | "net_up" | "disk" | "disk_free_gb" | "vol" | "volume" | "bright" | "bright_ok") {
+            self.deps.insert(DirtyFlags::SYSTEM_METERS);
+        }
         let ctx = self.ctx;
         let t = &ctx.system;
         let rm = || -> Option<KVal> {
@@ -1394,6 +1399,15 @@ impl<'a> Parser<'a> {
                 "ram_gb" | "mused_gb" => KVal::of_text(fixed(f64::from(t.ram_used_gb), 1)),
                 "ram_total_gb" | "mtot_gb" => KVal::of_text(fixed(f64::from(t.ram_total_gb), 1)),
                 "host" | "model" => KVal::of_text(t.hostname.clone()),
+                "vol" | "volume" => KVal::of_num(f64::from(t.meters.volume_percent.unwrap_or(0.0))),
+                "bright" => t.meters.brightness_percent.map_or_else(|| KVal::of_text("--"), |v| KVal::of_num(f64::from(v))),
+                "bright_ok" => KVal::of_bool(t.meters.brightness_percent.is_some()),
+                "gpu" => KVal::of_num(round_half_up(f64::from(t.meters.gpu_percent.unwrap_or(0.0)))),
+                "vram_gb" => KVal::of_text(fixed(f64::from(t.meters.vram_used_gb.unwrap_or(0.0)), 1)),
+                "net_down" => KVal::of_text(fixed(f64::from(t.meters.net_down_mbps), 1)),
+                "net_up" => KVal::of_text(fixed(f64::from(t.meters.net_up_mbps), 1)),
+                "disk" => KVal::of_num(f64::from(t.meters.disk_percent)),
+                "disk_free_gb" => KVal::of_num(f64::from(t.meters.disk_free_gb)),
                 _ => return None,
             })
         };
@@ -1449,6 +1463,8 @@ impl<'a> Parser<'a> {
 
     fn eval_wi(&mut self, k: &str) -> KVal {
         self.deps.insert(DirtyFlags::WEATHER);
+        // A telemetria periódica é o relógio que revisa o clima.
+        self.deps.insert(DirtyFlags::SYSTEM_METRICS);
         let ctx = self.ctx;
         let w = &ctx.weather;
         match k {

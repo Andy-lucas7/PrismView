@@ -14,6 +14,7 @@ export type LayerKind =
   | "GLASS"
   | "GROUP"
   | "PROGRESS"
+  | "SHAPE"
   | "SCENE_3D"
   /** Efeito WGSL do Modo Espectro. */
   | "SHADER";
@@ -69,6 +70,8 @@ export interface ReactiveSignal {
   level: number;
   key_pulse: number;
   typing_energy: number;
+  /** 32 barras do visualizador. */
+  spectrum?: number[];
 }
 
 export const DEFAULT_REACTIVE_SIGNAL: ReactiveSignal = {
@@ -267,7 +270,10 @@ export type ClickAction =
   | "OPEN_APP"
   | "TOGGLE_GLOBAL"
   | "SET_GLOBAL"
-  | "NEXT_GLOBAL_LIST";
+  | "NEXT_GLOBAL_LIST"
+  | "SET_VOLUME"
+  | "TOGGLE_MUTE"
+  | "SET_BRIGHTNESS";
 export type BlendModeCss =
   | "normal"
   | "screen"
@@ -308,8 +314,78 @@ export interface GlassEffect {
   textMode?: "GLYPH" | "PILL";
 }
 
+// ── Animações de camada (espelho de `LayerMotion` em prism-core) ──
+export type EnterPreset = "FADE" | "RISE" | "DROP" | "SCALE" | "SLIDE_LEFT" | "SLIDE_RIGHT";
+export type LoopPreset = "FLOAT" | "BREATHE" | "PULSE" | "SWING" | "SPIN";
+export interface EnterMotion {
+  preset: EnterPreset;
+  durationMs: number;
+  delayMs: number;
+}
+export interface LoopMotion {
+  preset: LoopPreset;
+  periodMs: number;
+  /** px (FLOAT), escala (BREATHE), opacidade (PULSE) ou graus (SWING); 0 = padrão do preset. */
+  amount: number;
+}
+export interface PointerMotion {
+  scale: number;
+  offsetY: number;
+  rotationDeg: number;
+  opacity: number;
+}
+export interface LayerMotion {
+  enter?: EnterMotion;
+  loop?: LoopMotion;
+  hover?: PointerMotion;
+  press?: PointerMotion;
+}
+export type LayerReactionSource =
+  | "AUDIO_BASS"
+  | "AUDIO_MID"
+  | "AUDIO_TREBLE"
+  | "KEY_PULSE"
+  | "MEDIA_PLAYING"
+  | "CPU_USAGE"
+  | "CURSOR_X"
+  | "CURSOR_Y";
+export type LayerReactionTarget =
+  | "SCALE_PULSE"
+  | "OFFSET_X"
+  | "OFFSET_Y"
+  | "ROTATE"
+  | "OPACITY"
+  | "GLASS_BLUR"
+  | "GLASS_REFRACTION"
+  | "GLASS_DISPERSION"
+  | "GLASS_SPECULAR"
+  | "GLASS_RIM"
+  | "GLASS_FROST";
+/** Binding reativo 2D do motor (`core/bindings/layers.rs`). `strength` 0 = padrão do alvo. */
+export interface LayerReaction {
+  id: string;
+  source: LayerReactionSource;
+  target: LayerReactionTarget;
+  strength: number;
+  smoothing: number;
+  invert?: boolean;
+}
+
+export interface ShapeStyle {
+  type: "RECT" | "CIRCLE" | "LINE" | "SPECTRUM";
+  color: string;
+  colorAlpha: number;
+  color2?: string;
+  gradientAngle?: number;
+  strokeWidth: number;
+  strokeColor: string;
+  radius: number;
+}
+
 export interface SceneLayer {
   id: string;
+  motion?: LayerMotion;
+  reactions?: LayerReaction[];
   name: string;
   kind: LayerKind;
   x: number; // 0..1 normalized
@@ -379,17 +455,27 @@ export interface SceneLayer {
     colorAlpha?: number;
     stemStretch: number;
     shadowBlur: number;
+    /** Segunda cor = gradiente linear no texto. */
+    color2?: string;
+    gradientAngle?: number;
+    /** Contorno em px lógicos (0 = sem). */
+    strokeWidth?: number;
+    strokeColor?: string;
     /** Largura máxima da caixa de texto em px lógicos (undefined/0 = largura automática sem quebrar linha) */
     maxWidth?: number;
   };
   progress?: {
-    source: "MEDIA" | "CPU" | "RAM" | "BATTERY";
+    source: "MEDIA" | "CPU" | "RAM" | "BATTERY" | "GPU" | "DISK" | "VOLUME" | "BRIGHTNESS";
     fillColor: string;
     fillAlpha: number;
     trackColor: string;
     trackAlpha: number;
     borderRadius: number;
+    /** RING = anel; `thickness` em px lógicos. */
+    style?: "BAR" | "RING";
+    thickness?: number;
   };
+  shape?: ShapeStyle;
   glass: GlassEffect;
   scene3d?: Scene3DConfig;
   /** SHADER: efeito do Modo Espectro (código WGSL + parâmetros). */
@@ -429,6 +515,15 @@ export interface LiveTelemetry {
   ram_used_gb: number;
   ram_total_gb: number;
   hostname: string;
+  gpu_percent?: number | null;
+  vram_used_gb?: number | null;
+  net_down_mbps?: number;
+  net_up_mbps?: number;
+  disk_percent?: number;
+  disk_free_gb?: number;
+  volume_percent?: number | null;
+  brightness_percent?: number | null;
+  weather?: { temp_c: number | null; condition: string; code: number; city: string; is_day: boolean } | null;
   battery_percent: number;
   battery_charging: boolean;
   media: {

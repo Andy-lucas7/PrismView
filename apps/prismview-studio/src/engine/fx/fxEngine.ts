@@ -34,6 +34,14 @@ export interface FxTelemetry {
   ram_used_gb: number;
   ram_total_gb: number;
   hostname: string;
+  gpu_percent?: number | null;
+  vram_used_gb?: number | null;
+  net_down_mbps?: number;
+  net_up_mbps?: number;
+  disk_percent?: number;
+  disk_free_gb?: number;
+  volume_percent?: number | null;
+  brightness_percent?: number | null;
   battery_percent: number;
   battery_charging: boolean;
   media: FxMedia;
@@ -762,6 +770,25 @@ class Parser {
         case "host":
         case "model":
           return ofText(t.hostname);
+        case "vol":
+        case "volume":
+          return ofNum(t.volume_percent ?? 0);
+        case "bright":
+          return t.brightness_percent == null ? ofText("--") : ofNum(t.brightness_percent);
+        case "bright_ok":
+          return ofBool(t.brightness_percent != null);
+        case "gpu":
+          return ofNum(roundHalfUp(t.gpu_percent ?? 0));
+        case "vram_gb":
+          return ofText(fixed(t.vram_used_gb ?? 0, 1));
+        case "net_down":
+          return ofText(fixed(t.net_down_mbps ?? 0, 1));
+        case "net_up":
+          return ofText(fixed(t.net_up_mbps ?? 0, 1));
+        case "disk":
+          return ofNum(t.disk_percent ?? 0);
+        case "disk_free_gb":
+          return ofNum(t.disk_free_gb ?? 0);
         default:
           return null;
       }

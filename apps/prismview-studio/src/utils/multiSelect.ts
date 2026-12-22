@@ -20,6 +20,7 @@ export const LAYER_KIND_LABELS: Readonly<Record<LayerKind, string>> = {
   GLASS: "Vidro",
   GROUP: "Grupo",
   PROGRESS: "Barra",
+  SHAPE: "Forma",
   SCENE_3D: "Modelo 3D",
   SHADER: "Efeito Espectro",
 };
@@ -118,7 +119,7 @@ export interface MergedSvgProps {
 }
 
 export interface MergedProgressProps {
-  source: MergedField<"MEDIA" | "CPU" | "RAM" | "BATTERY">;
+  source: MergedField<"MEDIA" | "CPU" | "RAM" | "BATTERY" | "GPU" | "DISK" | "VOLUME" | "BRIGHTNESS">;
   fillColor: MergedField<string>;
   fillAlpha: MergedField<number>;
   trackColor: MergedField<string>;

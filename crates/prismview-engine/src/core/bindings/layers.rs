@@ -16,9 +16,11 @@
 
 use std::collections::HashMap;
 
+use prism_core::schema::LayerNode;
 use serde::Deserialize;
 use serde_json::Value;
 
+use super::motion::MotionState;
 use super::{or_default, spring_alpha, spring_step, BindingInput};
 use crate::engine_core::signals::{SignalKind, SignalSnapshot};
 
@@ -120,6 +122,8 @@ pub struct LayerFx {
     pub scale: f32,
     /// Somada à opacidade própria da camada (resultado limitado a 0..=1).
     pub opacity: f32,
+    /// Fração removida da opacidade final (animações): `opacidade × (1 - fade)`.
+    pub fade: f32,
     pub glass: GlassFx,
 }
 
@@ -144,6 +148,7 @@ struct LayerBinding {
 #[derive(Default)]
 pub struct LayerBindingSolver {
     bindings: Vec<LayerBinding>,
+    motions: Vec<MotionState>,
     /// Uma entrada por camada com binding (chaves criadas no load; o quadro só reescreve valores).
     fx: HashMap<String, LayerFx>,
     demand: SignalKind,
@@ -159,6 +164,7 @@ impl LayerBindingSolver {
     pub fn set_specs(&mut self, raw: &[Value]) {
         let old = std::mem::take(&mut self.bindings);
         self.fx.clear();
+        self.motions.clear();
         let mut demand = SignalKind::NONE;
         for value in raw {
             let Ok(spec) = LayerBindingSpec::deserialize(value) else {
@@ -195,7 +201,55 @@ impl LayerBindingSolver {
         self.animating = false;
     }
 
+    /// Carrega `LayerNode::motion` da árvore (chamar depois de [`Self::set_specs`]). O delta
+    /// inicial já fica pronto: o 1º quadro nasce no começo da entrada, sem piscar.
+    pub fn set_motion(&mut self, layers: &[LayerNode]) {
+        for layer in layers {
+            if let Some(spec) = &layer.motion {
+                let state = MotionState::new(layer.id.clone(), spec.clone());
+                state.apply(self.fx.entry(layer.id.clone()).or_default());
+                self.animating |= state.moving();
+                self.motions.push(state);
+            }
+            self.set_motion(&layer.children);
+        }
+    }
+
+    /// Há hover/pressionar: o motor precisa do cursor.
+    pub fn wants_pointer(&self) -> bool {
+        self.motions.iter().any(MotionState::wants_pointer)
+    }
+
+    /// Índice da animação com hover/pressionar da camada (vira região de ponteiro).
+    pub fn pointer_index(&self, layer_id: &str) -> Option<u32> {
+        self.motions.iter().position(|m| m.wants_pointer() && m.layer_id == layer_id).map(|i| i as u32)
+    }
+
+    /// Camada sob o cursor e botão pressionado. `true` se isso inicia movimento.
+    pub fn set_pointer(&mut self, over: Option<u32>, down: bool) -> bool {
+        let mut moving = false;
+        for (i, m) in self.motions.iter_mut().enumerate() {
+            m.hovered = over == Some(i as u32);
+            m.pressed = m.hovered && down;
+            moving |= m.moving();
+        }
+        self.animating |= moving;
+        moving
+    }
+
+    /// Conclui as entradas de imediato (nenhum quadro novo virá).
+    pub fn finish_motion(&mut self) -> bool {
+        if !self.motions.iter().any(MotionState::entering) {
+            return false;
+        }
+        self.motions.iter_mut().for_each(MotionState::finish);
+        self.compose();
+        self.animating = false;
+        true
+    }
+
     pub fn clear(&mut self) {
+        self.motions.clear();
         self.bindings.clear();
         self.fx.clear();
         self.demand = SignalKind::NONE;
@@ -203,7 +257,7 @@ impl LayerBindingSolver {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.bindings.is_empty()
+        self.bindings.is_empty() && self.motions.is_empty()
     }
 
     pub fn demand(&self) -> SignalKind {
@@ -217,13 +271,13 @@ impl LayerBindingSolver {
     /// `true` se as molas estão ativas e a camada `layer_id` possui algum binding ativo.
     #[inline]
     pub fn is_layer_animating(&self, layer_id: &str) -> bool {
-        self.animating && self.bindings.iter().any(|b| b.layer_id == layer_id)
+        self.animating && self.has_binding(layer_id)
     }
 
-    /// A camada tem algum binding (mesmo com delta nulo agora).
+    /// A camada tem binding ou animação (mesmo com delta nulo agora).
     #[inline]
     pub fn has_binding(&self, layer_id: &str) -> bool {
-        self.bindings.iter().any(|b| b.layer_id == layer_id)
+        self.bindings.iter().any(|b| b.layer_id == layer_id) || self.motions.iter().any(|m| m.layer_id == layer_id)
     }
 
     /// Delta atual da camada (`None` = sem binding ou delta nulo).
@@ -235,20 +289,33 @@ impl LayerBindingSolver {
     /// Avança as molas e recalcula os deltas do zero. `true` se algum delta mudou (a lista de
     /// desenho precisa ser refeita). Sem alocação: só reescreve entradas existentes.
     pub fn solve(&mut self, snap: &SignalSnapshot, dt: f32) -> bool {
-        if self.bindings.is_empty() {
+        if self.is_empty() {
             return false;
         }
         let dt = if dt.is_finite() { dt.clamp(0.0, 0.25) } else { 0.0 };
         let mut changed = false;
+        for m in &mut self.motions {
+            // O quadro que encerra um movimento também precisa ser desenhado.
+            if m.moving() {
+                m.advance(dt);
+                changed = true;
+            }
+        }
         for b in &mut self.bindings {
             let raw = b.input.scalar(snap);
             changed |= spring_step(&mut b.weight, raw, spring_alpha(b.smoothing, 0.18, dt));
         }
-        self.animating = changed;
         if !changed {
-            return false;
+            // Um quadro a mais ao assentar: o texto volta a ser encaixado no pixel.
+            return std::mem::replace(&mut self.animating, false);
         }
-        // Desfaz (zera) → reaplica todos: nenhum delta sobrevive de um quadro para o outro.
+        self.animating = true;
+        self.compose();
+        true
+    }
+
+    /// Desfaz (zera) → reaplica todos: nenhum delta sobrevive de um quadro para o outro.
+    fn compose(&mut self) {
         self.fx.values_mut().for_each(|f| *f = LayerFx::default());
         for b in &self.bindings {
             let Some(fx) = self.fx.get_mut(b.layer_id.as_str()) else {
@@ -269,7 +336,11 @@ impl LayerBindingSolver {
                 LayerTarget::GlassFrost => fx.glass.frost += v,
             }
         }
-        true
+        for m in &self.motions {
+            if let Some(fx) = self.fx.get_mut(m.layer_id.as_str()) {
+                m.apply(fx);
+            }
+        }
     }
 }
 

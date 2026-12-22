@@ -47,7 +47,9 @@ use ::windows::Win32::System::RemoteDesktop::{
     WTSRegisterSessionNotification, WTSUnRegisterSessionNotification, NOTIFY_FOR_THIS_SESSION,
 };
 use ::windows::Win32::System::Threading::GetCurrentProcessId;
+use ::windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_RBUTTON};
 use ::windows::Win32::UI::WindowsAndMessaging::{
+    GetSystemMetrics, SM_SWAPBUTTON,
     DestroyWindow, GetCursorPos, GetForegroundWindow, IsWindow, KillTimer, RegisterWindowMessageW,
 };
 
@@ -56,7 +58,7 @@ pub use event_loop::{run, ControlFlow, LoopHandler, LoopProxy};
 pub use fonts::resolve_font_files;
 pub use monitors::Win32Monitor;
 pub use sensors::{SensorsConfig, Win32SystemSensors};
-pub use shell::{acquire_single_instance, instance_suffix, open_studio, set_windows_desktop_wallpaper, shell_open};
+pub use shell::{acquire_single_instance, instance_suffix, open_studio, set_windows_desktop_wallpaper, shell_open, shell_open_with};
 pub use tray::{parse_tray_enabled, TrayAction, WidgetAction};
 pub use widget::dragging as widget_dragging;
 #[allow(unused_imports)]
@@ -274,6 +276,19 @@ impl Win32DesktopHost {
     }
 
     /// Visibilidade de um monitor específico (pausar só a superfície coberta).
+    /// O ponto (px do desktop virtual) está sobre o wallpaper/ícones, sem janela na frente.
+    pub fn is_over_desktop(&self, (x, y): (i32, i32)) -> bool {
+        desktop_hit::over_desktop(x, y)
+    }
+
+    /// Botão principal do mouse pressionado agora (respeita a troca de botões).
+    pub fn primary_button_down(&self) -> bool {
+        unsafe {
+            let key = if GetSystemMetrics(SM_SWAPBUTTON) != 0 { VK_RBUTTON } else { VK_LBUTTON };
+            GetAsyncKeyState(i32::from(key.0)) < 0
+        }
+    }
+
     pub fn monitor_visibility(&self, monitor_id: &str) -> DesktopVisibility {
         if self.session_locked || self.presence == Presence::Away {
             return DesktopVisibility::Locked;
@@ -345,6 +360,11 @@ impl Win32DesktopHost {
         height: u32,
     ) -> PlatformResult<dcomp_surface::DCompSurfacePresenter> {
         dcomp_surface::DCompSurfacePresenter::new(gpu, window.hwnd(), width, height, true)
+    }
+
+    /// Último arquivo solto num widget: `(janela, x, y, caminho)`.
+    pub fn take_widget_drop(&self) -> Option<(NativeWindowId, i32, i32, std::path::PathBuf)> {
+        signals::take_widget_drop().map(|(hwnd, x, y, path)| (NativeWindowId(hwnd), x, y, path))
     }
 
     /// Último clique local em widget: `(janela, x, y)` em px do cliente.

@@ -1091,6 +1091,9 @@ impl NativeApp {
         if self.formula_deps.intersects(DirtyFlags::SYSTEM_METRICS) {
             d |= SignalKind::TELEMETRY | SignalKind::POWER;
         }
+        if self.formula_deps.intersects(DirtyFlags::SYSTEM_METERS) {
+            d |= SignalKind::GPU_TELEMETRY;
+        }
         d
     }
 
@@ -1183,7 +1186,10 @@ impl NativeApp {
         let Some(bus) = self.sensors.as_ref().map(|s| Arc::clone(s.bus())) else {
             return;
         };
-        if self.scene_demand.is_empty() {
+        // Animações de entrada/contínuas não dependem de sensor nenhum.
+        let motion_running = self.renderer.as_ref().is_some_and(SceneRenderer::bindings_animating)
+            || self.widgets.iter().any(WidgetRuntime::bindings_animating);
+        if self.scene_demand.is_empty() && !motion_running {
             self.last_signals_at = None;
             return;
         }
@@ -1209,7 +1215,20 @@ impl NativeApp {
         self.snapshot.cursor_norm = Self::cursor_norm(&self.outputs, self.snapshot.cursor);
         self.sync_fx_context(&bus);
 
+        let button_down = self.scene_demand.contains(SignalKind::MOUSE) && host.primary_button_down();
         if let Some(renderer) = self.renderer.as_mut() {
+            if renderer.wants_pointer() {
+                let cursor = self.snapshot.cursor;
+                let over = host
+                    .is_over_desktop(cursor)
+                    .then(|| {
+                        self.outputs.iter().find_map(|o| {
+                            tap_to_local(cursor, o.origin, o.surface.size()).map(|p| (&o.canvas, p))
+                        })
+                    })
+                    .flatten();
+                renderer.set_pointer(over, button_down);
+            }
             if renderer.apply_signals(&self.snapshot, dt) {
                 self.dirty = true;
             }
@@ -1230,7 +1249,7 @@ impl NativeApp {
         let cursor = self.scene_demand.contains(SignalKind::MOUSE).then_some(self.snapshot.cursor);
         for w in &mut self.widgets {
             if Self::widget_visible(host, w) {
-                w.apply_signals(&self.snapshot, dt, cursor);
+                w.apply_signals(&self.snapshot, dt, cursor, button_down);
             }
         }
 
@@ -1252,6 +1271,7 @@ impl NativeApp {
         if let Some(tap) = self.snapshot.desktop_tap {
             let mut consumed = false;
             let mut custom = None;
+            let mut fraction = 0.0;
             for output in &self.outputs {
                 let Some(local) = tap_to_local(tap, output.origin, output.surface.size()) else {
                     continue;
@@ -1266,14 +1286,17 @@ impl NativeApp {
                                 }
                             }
                         }
-                        (DesktopAction::Custom(index), None) => custom = Some(index),
+                        (DesktopAction::Custom(index), None) => {
+                            custom = Some(index);
+                            fraction = output.canvas.hits.fraction_at(local);
+                        }
                         _ => {}
                     }
                 }
                 break;
             }
             if let Some(index) = custom {
-                self.run_touch_action(index);
+                self.run_touch_action(index, fraction);
             }
             if !consumed {
                 if let Some(local) = Self::scene3d_local(&self.outputs, tap) {
@@ -1303,7 +1326,11 @@ impl NativeApp {
                     }
                 }
             }
-            (DesktopAction::Custom(i), None) => w.run_touch_action(i),
+            (DesktopAction::Custom(i), None) => {
+                let fraction = w.fraction_at(local);
+                w.run_touch_action(i, fraction);
+                self.refresh_volume();
+            }
             _ => {}
         }
     }
@@ -1364,7 +1391,24 @@ impl NativeApp {
         } else {
             100
         };
+        // Clima: só consulta se alguma cena visível o lê (desligado por padrão no `weather`).
+        let wants_weather = self.formula_deps.intersects(DirtyFlags::WEATHER)
+            || self.renderer.as_ref().is_some_and(SceneRenderer::wants_weather)
+            || self.widgets.iter().any(WidgetRuntime::wants_weather);
+        if wants_weather {
+            let weather = prism_core::weather::current().unwrap_or_default();
+            if self.ctx.weather != weather {
+                self.ctx.weather = weather;
+                changed.insert(DirtyFlags::WEATHER);
+                self.widgets.iter_mut().for_each(WidgetRuntime::weather_changed);
+            }
+        }
+        let meters = bus.meters();
         let sys = &mut self.ctx.system;
+        if sys.meters != meters {
+            sys.meters = meters;
+            changed.insert(DirtyFlags::SYSTEM_METRICS);
+        }
         if sys.cpu_percent.round() != cpu.round()
             || sys.ram_percent.round() != ram.round()
             || sys.battery_percent != bat
@@ -1439,7 +1483,23 @@ impl NativeApp {
     }
 
     /// Executa uma ação de toque não-mídia da cena.
-    fn run_touch_action(&mut self, index: u32) {
+    /// Reflete na hora o volume mudado por um toque (a telemetria só amostra a cada ~1,5 s).
+    fn refresh_volume(&mut self) {
+        let volume = prism_core::volume::get();
+        let brightness = prism_core::brightness::get();
+        let meters = &mut self.ctx.system.meters;
+        if meters.volume_percent == volume && meters.brightness_percent == brightness {
+            return;
+        }
+        meters.volume_percent = volume;
+        meters.brightness_percent = brightness;
+        if self.renderer.as_mut().is_some_and(|r| r.mark_dirty(DirtyFlags::SYSTEM_METERS)) {
+            self.dirty = true;
+        }
+        self.widgets.iter_mut().for_each(WidgetRuntime::meters_changed);
+    }
+
+    fn run_touch_action(&mut self, index: u32, fraction: f32) {
         let Some(action) = self
             .renderer
             .as_ref()
@@ -1448,7 +1508,9 @@ impl NativeApp {
         else {
             return;
         };
-        if !apply_touch_action(&action, &mut self.ctx.globals, self.scene.as_mut()) {
+        let changed = apply_touch_action(&action, &mut self.ctx.globals, self.scene.as_mut(), fraction);
+        self.refresh_volume();
+        if !changed {
             return;
         }
         self.formulas_sec = i64::MIN;
@@ -2054,6 +2116,19 @@ impl LoopHandler for NativeApp {
         }
     }
 
+    /// Arquivo solto num widget: só abre se caiu num botão "Abrir App", passando o arquivo a ele.
+    fn widget_file_dropped(&mut self, _host: &mut Win32DesktopHost, window: NativeWindowId, point: (i32, i32), path: std::path::PathBuf) {
+        let Some(w) = self.widgets.iter().find(|w| w.window_id() == window) else {
+            return;
+        };
+        let Some(app) = w.open_app_at([point.0 as f32, point.1 as f32]) else {
+            return;
+        };
+        if let Err(err) = crate::platform::windows::shell_open_with(&app, &path) {
+            eprintln!("[prismview-engine] arquivo solto: {err}");
+        }
+    }
+
     fn widget_menu_requested(&mut self, host: &mut Win32DesktopHost, window: NativeWindowId) {
         let Some(index) = self.widgets.iter().position(|w| w.window_id() == window) else {
             return;
@@ -2138,6 +2213,12 @@ impl LoopHandler for NativeApp {
         // Relógio da cena: só invalida (e acorda) quando `$df(..)$` muda de fato.
         // Pausado/congelado: o relógio fica parado (retoma na volta, sem acumular trabalho).
         let animate = self.governor.animations_allowed();
+        if !animate {
+            if self.renderer.as_mut().is_some_and(SceneRenderer::finish_motion) {
+                self.dirty = true;
+            }
+            self.widgets.iter_mut().for_each(WidgetRuntime::finish_motion);
+        }
         self.ctx.now = Local::now();
         if animate {
             if let Some(renderer) = self.renderer.as_mut() {
