@@ -1470,6 +1470,31 @@ export const UnifiedCompositor: React.FC<UnifiedCompositorProps> = ({
           const trackBg = colorWithAlpha(layer.progress.trackColor, layer.progress.trackAlpha);
           const fillBg = colorWithAlpha(layer.progress.fillColor, layer.progress.fillAlpha);
           const radius = `${layer.progress.borderRadius * containerScale}px`;
+          if (layer.progress.style === "RING") {
+            const side = Math.max(4, Math.min(wPx, hPx));
+            const t = Math.min(side / 2, (layer.progress.thickness ?? 12) * containerScale);
+            const r = (side - t) / 2;
+            const c = 2 * Math.PI * r;
+            return (
+              <svg width={wPx} height={hPx} className="pointer-events-none block" style={{ opacity: g.enabled ? opacity : undefined }}>
+                <circle cx={wPx / 2} cy={hPx / 2} r={r} fill="none" stroke={trackBg} strokeWidth={t} />
+                {ratio > 0 && (
+                  <circle
+                    cx={wPx / 2}
+                    cy={hPx / 2}
+                    r={r}
+                    fill="none"
+                    stroke={fillBg}
+                    strokeWidth={t}
+                    strokeLinecap="round"
+                    strokeDasharray={`${c * ratio} ${c}`}
+                    transform={`rotate(-90 ${wPx / 2} ${hPx / 2})`}
+                    style={{ transition: "stroke-dasharray 320ms linear" }}
+                  />
+                )}
+              </svg>
+            );
+          }
           return (
             <div
               style={{
@@ -1492,6 +1517,26 @@ export const UnifiedCompositor: React.FC<UnifiedCompositorProps> = ({
                 }}
               />
             </div>
+          );
+        })()}
+
+        {layer.kind === "SHAPE" && layer.shape && (() => {
+          const s = layer.shape;
+          const color = colorWithAlpha(fxStr("color", s.color), s.colorAlpha);
+          return (
+            <div
+              className="pointer-events-none"
+              style={{
+                width: `${wPx}px`,
+                height: `${hPx}px`,
+                opacity: g.enabled ? opacity : undefined,
+                background: s.color2
+                  ? `linear-gradient(${s.gradientAngle ?? 90}deg, ${color}, ${colorWithAlpha(s.color2, s.colorAlpha)})`
+                  : color,
+                borderRadius: s.type === "RECT" ? `${s.radius * containerScale}px` : `${Math.min(wPx, hPx) / 2}px`,
+                boxShadow: s.strokeWidth > 0 ? `inset 0 0 0 ${s.strokeWidth * containerScale}px ${s.strokeColor}` : undefined,
+              }}
+            />
           );
         })()}
 
@@ -1573,6 +1618,19 @@ export const UnifiedCompositor: React.FC<UnifiedCompositorProps> = ({
                 ? `0 2px ${layer.text.shadowBlur}px rgba(0,0,0,${(0.65 * glyphAlpha).toFixed(3)})`
                 : undefined,
           };
+          // Contorno e gradiente do texto (no motor: máscara deslocada e gradiente no quad).
+          const outline = (layer.text.strokeWidth ?? 0) * containerScale;
+          if (outline > 0) {
+            baseTextStyle.WebkitTextStroke = `${outline * 2}px ${layer.text.strokeColor ?? "#000000"}`;
+            baseTextStyle.paintOrder = "stroke fill";
+          }
+          if (layer.text.color2 && !g.enabled) {
+            baseTextStyle.backgroundImage = `linear-gradient(${layer.text.gradientAngle ?? 90}deg, ${fillRgba}, ${colorWithAlpha(layer.text.color2, layer.text.colorAlpha ?? 1)})`;
+            baseTextStyle.backgroundClip = "text";
+            baseTextStyle.WebkitBackgroundClip = "text";
+            baseTextStyle.WebkitTextFillColor = "transparent";
+            baseTextStyle.textShadow = undefined;
+          }
 
           if (g.enabled && textMode === "PILL") {
             const padX = Math.max(12 * containerScale, scaledFont * 0.34);

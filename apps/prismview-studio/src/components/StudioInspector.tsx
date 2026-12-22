@@ -1,4 +1,5 @@
 import { MotionPanel } from "./studio/MotionPanel";
+import { StyleControls } from "./studio/StyleControls";
 import { NativeCompatPanel } from "./NativeCompatPanel";
 import { VideoOutputControls } from "./studio/VideoOutputControls";
 import { Select, ColorInput } from "./ui/Controls";
@@ -1706,6 +1707,8 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                   />
                 </>
               )}
+
+              <StyleControls layer={selectedLayer} onPatch={patchTarget} {...sliderHandlers} />
 
               {selectedLayer.kind === "PROGRESS" && selectedLayer.progress && (
                 <>

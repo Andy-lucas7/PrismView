@@ -20,6 +20,7 @@ export const LAYER_KIND_LABELS: Readonly<Record<LayerKind, string>> = {
   GLASS: "Vidro",
   GROUP: "Grupo",
   PROGRESS: "Barra",
+  SHAPE: "Forma",
   SCENE_3D: "Modelo 3D",
   SHADER: "Efeito Espectro",
 };

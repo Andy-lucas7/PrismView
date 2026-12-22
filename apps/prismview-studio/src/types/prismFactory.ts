@@ -92,6 +92,11 @@ export function createLayer(kind: LayerKind, name?: string): SceneLayer {
       trackAlpha: 0.16,
       borderRadius: 999,
     };
+  } else if (kind === "SHAPE") {
+    base.name = name ?? "Forma";
+    base.width = 240;
+    base.height = 240;
+    base.shape = { type: "RECT", color: "#FFFFFF", colorAlpha: 0.14, strokeWidth: 0, strokeColor: "#FFFFFF", radius: 32 };
   } else if (kind === "SCENE_3D") {
     base.scene3d = defaultScene3D();
   } else if (kind === "SHADER") {

@@ -142,6 +142,27 @@ pub fn project_to_scene(project: &Value) -> Result<Value, String> {
     Ok(scene)
 }
 
+/// `color2` presente = preenchimento em gradiente linear (`gradientAngle`, graus do CSS).
+fn gradient_into(node: &mut Value, style: &Value, alpha_key: &str) {
+    let color2 = text(style, "color2");
+    if color2.trim().is_empty() {
+        return;
+    }
+    node["fill"] = json!("GRADIENT");
+    node["color2"] = json!(css_to_argb(color2, number(style, alpha_key, 1.0)));
+    node["gradient_angle_deg"] = json!(number(style, "gradientAngle", 90.0));
+}
+
+fn stroke_into(node: &mut Value, style: &Value) {
+    let width = number(style, "strokeWidth", 0.0);
+    if width > 0.0 {
+        node["stroke"] = json!({
+            "width_px": width,
+            "color_rgba": css_to_argb(non_empty(text(style, "strokeColor"), "#000000"), 1.0),
+        });
+    }
+}
+
 // ───────────────────────── Camadas ─────────────────────────
 
 struct Ctx {
@@ -249,7 +270,12 @@ impl Ctx {
             "PROGRESS" => {
                 let p = layer.get("progress").cloned().unwrap_or(Value::Null);
                 node["kind"] = json!("SHAPE");
-                node["shape_kind"] = json!("BAR");
+                if text(&p, "style") == "RING" {
+                    node["shape_kind"] = json!("GAUGE");
+                    node["stroke"] = json!({ "width_px": number(&p, "thickness", 12.0).max(1.0) });
+                } else {
+                    node["shape_kind"] = json!("BAR");
+                }
                 node["fill"] = json!("SOLID");
                 node["color"] = json!(css_to_argb(text(&p, "fillColor"), number(&p, "fillAlpha", 1.0)));
                 node["track_color"] = json!(css_to_argb(text(&p, "trackColor"), number(&p, "trackAlpha", 0.2)));
@@ -260,6 +286,20 @@ impl Ctx {
                     "BATTERY" => "$bi(level)$",
                     _ => "$mi(pct)$",
                 });
+            }
+            "SHAPE" => {
+                let s = layer.get("shape").cloned().unwrap_or(Value::Null);
+                node["kind"] = json!("SHAPE");
+                node["shape_kind"] = json!(match text(&s, "type") {
+                    "CIRCLE" => "CIRCLE",
+                    "LINE" => "LINE",
+                    _ => "RECT",
+                });
+                node["fill"] = json!("SOLID");
+                node["color"] = fx_color(layer, "color", text(&s, "color"), number(&s, "colorAlpha", 1.0));
+                node["corner_radius_px"] = json!(number(&s, "radius", 0.0).max(0.0));
+                gradient_into(&mut node, &s, "colorAlpha");
+                stroke_into(&mut node, &s);
             }
             "SVG" => return self.svg(node, layer),
             "SCENE_3D" => {
@@ -399,6 +439,8 @@ impl Ctx {
             content["font_path"] = json!(path);
         }
         node["text"] = content;
+        gradient_into(node, t, "colorAlpha");
+        stroke_into(node, t);
         let shadow = number(t, "shadowBlur", 0.0);
         if shadow > 0.0 {
             node["shadow"] = json!({ "radius_px": shadow, "color_rgba": "#66000000", "dx_px": 0.0, "dy_px": 2.0 });
@@ -1464,6 +1506,29 @@ mod tests {
         assert_eq!(motion.idle.as_ref().map(|l| l.period_ms), Some(2000.0));
         assert_eq!(motion.hover.as_ref().map(|h| h.offset_y), Some(-4.0));
         assert_eq!(scene.bindings[0]["layerId"], plate.id.as_str());
+    }
+
+    #[test]
+    fn shapes_rings_and_outlined_text_reach_the_engine_schema() {
+        let project = json!({
+            "id": "p", "packageType": "WIDGET", "widget": { "width": 300, "height": 200 },
+            "layers": [
+                { "id": "s", "kind": "SHAPE", "shape": { "type": "CIRCLE", "color": "#FF0000", "color2": "#0000FF",
+                    "gradientAngle": 45, "strokeWidth": 2, "strokeColor": "#FFFFFF" } },
+                { "id": "g", "kind": "PROGRESS", "progress": { "source": "RAM", "style": "RING", "thickness": 9,
+                    "fillColor": "#FFFFFF", "trackColor": "#FFFFFF" } },
+                { "id": "t", "kind": "TEXT", "text": { "content": "oi", "strokeWidth": 3, "strokeColor": "#000000", "color2": "#00FF00" } }
+            ]
+        });
+        let scene: prism_core::schema::PrismScene =
+            serde_json::from_value(project_to_scene(&project).expect("convertível")).expect("schema do motor");
+        use prism_core::schema::{FillMode, ShapeKind};
+        let n = scene.layers.len();
+        let [shape, ring, label] = [&scene.layers[n - 3], &scene.layers[n - 2], &scene.layers[n - 1]];
+        assert_eq!((shape.shape_kind, shape.fill), (ShapeKind::Circle, FillMode::Gradient));
+        assert_eq!(shape.stroke.width_px, 2.0);
+        assert_eq!((ring.shape_kind, ring.stroke.width_px), (ShapeKind::Gauge, 9.0));
+        assert_eq!((label.stroke.width_px, label.fill), (3.0, FillMode::Gradient));
     }
 
     #[test]

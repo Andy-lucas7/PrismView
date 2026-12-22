@@ -576,7 +576,7 @@ impl FxEngine {
         deps.insert(Self::eval_f32(&layer.crystal.contrast, ctx).deps);
         deps.insert(Self::eval_f32(&layer.crystal.saturation, ctx).deps);
         deps.insert(Self::eval_string(&layer.crystal.tint_rgba, ctx).deps);
-        if layer.kind == LayerKind::Shape && layer.shape_kind == ShapeKind::Bar {
+        if layer.kind == LayerKind::Shape && matches!(layer.shape_kind, ShapeKind::Bar | ShapeKind::Gauge) {
             deps.insert(Self::eval_text(&layer.progress_expr, ctx).deps);
         }
         if layer.parallax.mouse_strength.abs() > 1e-4 || layer.parallax.tilt_max_deg.abs() > 1e-4 {

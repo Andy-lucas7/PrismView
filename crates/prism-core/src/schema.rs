@@ -162,6 +162,8 @@ pub enum ShapeKind {
     Line,
     Bar,
     Ring,
+    /// Anel de progresso: trilho + arco até `progress_expr` %.
+    Gauge,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]

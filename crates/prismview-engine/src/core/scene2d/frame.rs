@@ -51,6 +51,11 @@ pub(super) struct Frame<'a> {
     pub(super) z: u32,
 }
 
+/// Segmentos do arco de uma volta inteira.
+const GAUGE_SEGMENTS: f32 = 96.0;
+/// Cópias deslocadas que formam o contorno do texto.
+const OUTLINE_TAPS: u32 = 12;
+
 impl Frame<'_> {
     pub(super) fn build(&mut self) {
         self.background();
@@ -750,6 +755,19 @@ impl Frame<'_> {
         }
 
         let fill = self.fill_style(layer, opacity);
+        // Contorno: a própria máscara deslocada em volta, atrás do preenchimento.
+        let outline = layer.stroke.width_px.max(0.0) * self.ui;
+        if outline > 0.0 {
+            let color = with_alpha(parse_color(&layer.stroke.color_rgba), opacity);
+            if color[3] > 0.003 {
+                for k in 0..OUTLINE_TAPS {
+                    let (sin, cos) = (k as f32 * std::f32::consts::TAU / OUTLINE_TAPS as f32).sin_cos();
+                    let c = [center[0] + cos * outline, center[1] + sin * outline];
+                    let inst = QuadInstance::new(c, half, text_xf.m, scale).kind(QuadKind::Mask).color(color).uv(uv);
+                    self.canvas.push(z, blend, tex, inst);
+                }
+            }
+        }
         // Sombra do texto proporcional ao alpha real da cor do texto (evita silhueta preta em alpha 0%).
         if layer.shadow.radius_px > 0.0 && fill.color[3] > 0.003 {
             let ui = self.ui;
@@ -780,6 +798,22 @@ impl Frame<'_> {
         self.canvas.push(z, blend, tex, inst);
     }
 
+    /// `progress_expr` (0..100) como fração 0..=1.
+    fn progress_ratio(&self, layer: &LayerNode) -> f32 {
+        let pct = FxEngine::eval_expr(&layer.progress_expr, self.ctx)
+            .value
+            .trim()
+            .trim_end_matches('%')
+            .trim()
+            .parse::<f32>()
+            .unwrap_or(0.0);
+        if pct.is_finite() {
+            (pct / 100.0).clamp(0.0, 1.0)
+        } else {
+            0.0
+        }
+    }
+
     pub(super) fn draw_shape(
         &mut self,
         layer: &LayerNode,
@@ -798,7 +832,7 @@ impl Frame<'_> {
         let min_half = half[0].min(half[1]);
         let radius = match layer.shape_kind {
             ShapeKind::Rect | ShapeKind::Bar => layer.corner_radius_px * ui,
-            ShapeKind::Circle | ShapeKind::Ring | ShapeKind::Line => min_half,
+            ShapeKind::Circle | ShapeKind::Ring | ShapeKind::Gauge | ShapeKind::Line => min_half,
         };
         let quad = ShadowQuad {
             center: xf.t,
@@ -830,18 +864,7 @@ impl Frame<'_> {
                 self.canvas
                     .push(z, blend, TextureId::WHITE, base.color(track));
 
-                let pct = FxEngine::eval_expr(&layer.progress_expr, self.ctx)
-                    .value
-                    .trim()
-                    .trim_end_matches('%')
-                    .trim()
-                    .parse::<f32>()
-                    .unwrap_or(0.0);
-                let progress = if pct.is_finite() {
-                    (pct / 100.0).clamp(0.0, 1.0)
-                } else {
-                    0.0
-                };
+                let progress = self.progress_ratio(layer);
                 let fw = size.w * progress;
                 if fw >= 0.5 {
                     let local = [-size.w * 0.5 + fw * 0.5, 0.0];
@@ -853,6 +876,44 @@ impl Frame<'_> {
                         bar = bar.gradient(kind, color2, dir);
                     }
                     self.canvas.push(z, blend, TextureId::WHITE, bar);
+                }
+            }
+            ShapeKind::Gauge => {
+                let thickness = if stroke_w > 0.0 { stroke_w } else { (min_half * 0.12).max(2.0 * ui) };
+                let thickness = thickness.min(min_half);
+                let track = with_alpha(parse_color(&layer.track_color), opacity);
+                self.canvas.push(z, blend, TextureId::WHITE, base.color([0.0; 4]).border(thickness, track));
+                // Arco em segmentos tangentes (o shader 2D não tem setor), do topo no sentido horário.
+                let turns = self.progress_ratio(layer);
+                let segments = (turns * GAUGE_SEGMENTS).ceil() as u32;
+                let radius = min_half - thickness * 0.5;
+                for i in 0..segments {
+                    let step = turns * std::f32::consts::TAU / segments as f32;
+                    let mid = (i as f32 + 0.5) * step;
+                    let (sin, cos) = mid.sin_cos();
+                    // Base da camada composta com a rotação tangente (colunas: eixo x, eixo y).
+                    let m = xf.m;
+                    let basis = [
+                        m[0] * cos + m[2] * sin,
+                        m[1] * cos + m[3] * sin,
+                        -m[0] * sin + m[2] * cos,
+                        -m[1] * sin + m[3] * cos,
+                    ];
+                    let half_len = ((radius + thickness * 0.25) * (step * 0.5).tan()).max(0.5);
+                    let center = xf.apply([radius * sin, -radius * cos]);
+                    let inst = QuadInstance::new(center, [half_len, thickness * 0.5], basis, scale).color(fill.color);
+                    self.canvas.push(z, blend, TextureId::WHITE, inst);
+                }
+                // Pontas arredondadas no início e no fim do arco.
+                if segments > 0 {
+                    for angle in [0.0, turns * std::f32::consts::TAU] {
+                        let (sin, cos) = f32::sin_cos(angle);
+                        let dot = [thickness * 0.5; 2];
+                        let inst = QuadInstance::new(xf.apply([radius * sin, -radius * cos]), dot, xf.m, scale)
+                            .radius(thickness * 0.5)
+                            .color(fill.color);
+                        self.canvas.push(z, blend, TextureId::WHITE, inst);
+                    }
                 }
             }
             ShapeKind::Rect | ShapeKind::Circle | ShapeKind::Line => {

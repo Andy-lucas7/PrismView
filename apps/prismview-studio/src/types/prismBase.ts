@@ -14,6 +14,7 @@ export type LayerKind =
   | "GLASS"
   | "GROUP"
   | "PROGRESS"
+  | "SHAPE"
   | "SCENE_3D"
   /** Efeito WGSL do Modo Espectro. */
   | "SHADER";
@@ -365,6 +366,17 @@ export interface LayerReaction {
   invert?: boolean;
 }
 
+export interface ShapeStyle {
+  type: "RECT" | "CIRCLE" | "LINE";
+  color: string;
+  colorAlpha: number;
+  color2?: string;
+  gradientAngle?: number;
+  strokeWidth: number;
+  strokeColor: string;
+  radius: number;
+}
+
 export interface SceneLayer {
   id: string;
   motion?: LayerMotion;
@@ -438,6 +450,12 @@ export interface SceneLayer {
     colorAlpha?: number;
     stemStretch: number;
     shadowBlur: number;
+    /** Segunda cor = gradiente linear no texto. */
+    color2?: string;
+    gradientAngle?: number;
+    /** Contorno em px lógicos (0 = sem). */
+    strokeWidth?: number;
+    strokeColor?: string;
     /** Largura máxima da caixa de texto em px lógicos (undefined/0 = largura automática sem quebrar linha) */
     maxWidth?: number;
   };
@@ -448,7 +466,11 @@ export interface SceneLayer {
     trackColor: string;
     trackAlpha: number;
     borderRadius: number;
+    /** RING = anel; `thickness` em px lógicos. */
+    style?: "BAR" | "RING";
+    thickness?: number;
   };
+  shape?: ShapeStyle;
   glass: GlassEffect;
   scene3d?: Scene3DConfig;
   /** SHADER: efeito do Modo Espectro (código WGSL + parâmetros). */
