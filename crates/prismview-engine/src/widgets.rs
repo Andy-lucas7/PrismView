@@ -138,6 +138,10 @@ pub fn apply_touch_action(
             prism_core::volume::set(fraction);
             None
         }
+        TouchActionType::SetBrightness => {
+            prism_core::brightness::set(fraction);
+            None
+        }
         TouchActionType::ToggleMute => {
             prism_core::volume::toggle_mute();
             None
@@ -524,6 +528,25 @@ impl WidgetRuntime {
     /// Ação não-mídia `index` deste widget (globais da própria cena).
     pub fn fraction_at(&self, local: [f32; 2]) -> f32 {
         self.canvas.hits.fraction_at(local)
+    }
+
+    pub fn wants_weather(&self) -> bool {
+        self.renderer.wants_weather()
+    }
+
+    /// App (`OPEN_APP`) do botão sob `local`, para abrir um arquivo solto nele.
+    pub fn open_app_at(&self, local: [f32; 2]) -> Option<String> {
+        let DesktopAction::Custom(index) = SceneRenderer::hit_test(&self.canvas, local)? else {
+            return None;
+        };
+        let action = self.renderer.touch_action(index)?;
+        (action.action_type == TouchActionType::OpenApp).then(|| action.target_exec.clone())
+    }
+
+    pub fn weather_changed(&mut self) {
+        if self.renderer.mark_dirty(prism_core::schema::DirtyFlags::WEATHER) {
+            self.dirty = true;
+        }
     }
 
     /// Redesenha se a cena lê os medidores (volume recém-alterado).

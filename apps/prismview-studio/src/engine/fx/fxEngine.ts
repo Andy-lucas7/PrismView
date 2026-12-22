@@ -41,6 +41,7 @@ export interface FxTelemetry {
   disk_percent?: number;
   disk_free_gb?: number;
   volume_percent?: number | null;
+  brightness_percent?: number | null;
   battery_percent: number;
   battery_charging: boolean;
   media: FxMedia;
@@ -772,6 +773,10 @@ class Parser {
         case "vol":
         case "volume":
           return ofNum(t.volume_percent ?? 0);
+        case "bright":
+          return t.brightness_percent == null ? ofText("--") : ofNum(t.brightness_percent);
+        case "bright_ok":
+          return ofBool(t.brightness_percent != null);
         case "gpu":
           return ofNum(roundHalfUp(t.gpu_percent ?? 0));
         case "vram_gb":

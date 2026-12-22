@@ -287,6 +287,7 @@ impl Ctx {
                     "GPU" => "$sys(gpu)$",
                     "DISK" => "$sys(disk)$",
                     "VOLUME" => "$sys(vol)$",
+                    "BRIGHTNESS" => "$sys(bright)$",
                     _ => "$mi(pct)$",
                 });
             }
@@ -528,7 +529,7 @@ impl Ctx {
 fn touch_action(layer: &Value) -> Option<Value> {
     let action = text(layer, "clickAction");
     match action {
-        "MEDIA_PLAY_PAUSE" | "MEDIA_NEXT" | "MEDIA_PREV" | "SET_VOLUME" | "TOGGLE_MUTE" => Some(json!({ "action_type": action })),
+        "MEDIA_PLAY_PAUSE" | "MEDIA_NEXT" | "MEDIA_PREV" | "SET_VOLUME" | "TOGGLE_MUTE" | "SET_BRIGHTNESS" => Some(json!({ "action_type": action })),
         "OPEN_URL" => Some(json!({ "action_type": action, "url": text(layer, "clickUrl") })),
         "OPEN_APP" => Some(json!({
             "action_type": action,

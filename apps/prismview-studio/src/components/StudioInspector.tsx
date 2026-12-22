@@ -1,5 +1,6 @@
 import { MotionPanel } from "./studio/MotionPanel";
 import { StyleControls } from "./studio/StyleControls";
+import { WeatherSettings } from "./studio/WeatherSettings";
 import { NativeCompatPanel } from "./NativeCompatPanel";
 import { VideoOutputControls } from "./studio/VideoOutputControls";
 import { Select, ColorInput } from "./ui/Controls";
@@ -644,6 +645,7 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
 
     return (
       <div className="flex-1 overflow-y-auto p-4 space-y-3">
+        <WeatherSettings />
         {isWidget && (
           <div className="space-y-3 pb-3 border-b border-white/10">
             <div className="space-y-2">
@@ -1729,6 +1731,7 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                           { id: "GPU" as const, label: "Uso de GPU" },
                           { id: "DISK" as const, label: "Disco" },
                           { id: "VOLUME" as const, label: "Volume" },
+                          { id: "BRIGHTNESS" as const, label: "Brilho" },
                         ]
                       ).map((src) => {
                         const active =
@@ -4298,6 +4301,7 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                     <option value="NEXT_GLOBAL_LIST">Próximo Valor da Lista</option>
                     <option value="SET_VOLUME">Volume (toque na posição)</option>
                     <option value="TOGGLE_MUTE">Ligar / desligar mudo</option>
+                    <option value="SET_BRIGHTNESS">Brilho (toque na posição)</option>
                   </Select>
                 </label>
                 {!isMulti && (() => {
@@ -4320,7 +4324,15 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                     </label>
                   );
                   if (action === "OPEN_URL") return field("clickUrl", "URL", "https://…");
-                  if (action === "OPEN_APP") return field("clickTarget", "Caminho", "C:/Programas/app.exe");
+                  if (action === "OPEN_APP")
+                    return (
+                      <>
+                        {field("clickTarget", "Caminho", "C:/Programas/app.exe")}
+                        <p className="text-[10px] text-[#71717A]">
+                          No widget, soltar um arquivo sobre este botão o abre neste app (só .exe).
+                        </p>
+                      </>
+                    );
                   if (action === "TOGGLE_GLOBAL" || action === "NEXT_GLOBAL_LIST")
                     return field("clickGlobal", "Variável", "nome");
                   if (action === "SET_GLOBAL")

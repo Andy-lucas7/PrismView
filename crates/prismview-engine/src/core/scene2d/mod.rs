@@ -440,6 +440,10 @@ impl SceneRenderer {
         demand
     }
 
+    pub fn wants_weather(&self) -> bool {
+        self.deps.intersects(DirtyFlags::WEATHER)
+    }
+
     /// Há camadas com hover/pressionar.
     pub fn wants_pointer(&self) -> bool {
         self.layer_bindings.wants_pointer()

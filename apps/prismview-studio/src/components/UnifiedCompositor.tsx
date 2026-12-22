@@ -135,7 +135,7 @@ export const UnifiedCompositor: React.FC<UnifiedCompositorProps> = ({
   const [now, setNow] = useState<Date>(() => (isThumbnail ? HUB_MOCK_NOW : new Date()));
   /** Miniatura `still`: tudo parado; vídeo/3D viram imagem em cache; vidro só em CSS (sem WebGL). */
   const lite = isThumbnail && thumbnailTier !== "full";
-  const fxWeather = isThumbnail ? HUB_MOCK_WEATHER : undefined;
+  const fxWeather = isThumbnail ? HUB_MOCK_WEATHER : telemetry.weather ?? undefined;
   const [fontRev, setFontRev] = useState(0);
   // Variáveis alteradas por toque (fora do editor): valem até o projeto trazer outras.
   const [clickedGlobals, setClickedGlobals] = useState<Record<string, string>>({});
@@ -1471,6 +1471,8 @@ export const UnifiedCompositor: React.FC<UnifiedCompositorProps> = ({
             ratio = Math.max(0, Math.min(1, (telemetry.disk_percent ?? 0) / 100));
           } else if (src === "VOLUME") {
             ratio = Math.max(0, Math.min(1, (telemetry.volume_percent ?? 50) / 100));
+          } else if (src === "BRIGHTNESS") {
+            ratio = Math.max(0, Math.min(1, (telemetry.brightness_percent ?? 50) / 100));
           } else if (src === "BATTERY") {
             ratio = Math.max(0, Math.min(1, telemetry.battery_percent / 100));
           }

@@ -15,6 +15,8 @@ pub struct Meters {
     pub disk_free_gb: f32,
     /// Volume mestre (%); 0 quando mudo.
     pub volume_percent: Option<f32>,
+    /// Brilho da tela (%); `None` = o monitor não aceita controle.
+    pub brightness_percent: Option<f32>,
 }
 
 #[cfg(windows)]
@@ -161,7 +163,8 @@ mod windows_impl {
         pub fn sample(&mut self) -> Meters {
             let (disk_percent, disk_free_gb) = self.disk();
             let volume_percent = crate::volume::get();
-            let mut out = Meters { disk_percent, disk_free_gb, volume_percent, ..Meters::default() };
+            let brightness_percent = crate::brightness::get();
+            let mut out = Meters { disk_percent, disk_free_gb, volume_percent, brightness_percent, ..Meters::default() };
             // SAFETY: query aberta.
             if unsafe { PdhCollectQueryData(self.query) } != 0 || !std::mem::replace(&mut self.primed, true) {
                 return out;

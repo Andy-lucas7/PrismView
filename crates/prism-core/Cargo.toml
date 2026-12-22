@@ -18,4 +18,4 @@ uuid.workspace = true
 i_overlay = "9.2.0"
 
 [target.'cfg(windows)'.dependencies]
-windows = { workspace = true, features = ["Win32_Media_Audio", "Win32_Media_Audio_Endpoints", "Win32_System_Com"] }
+windows = { workspace = true, features = ["Win32_Media_Audio", "Win32_Media_Audio_Endpoints", "Win32_System_Com", "Win32_Networking_WinHttp"] }

@@ -33,6 +33,7 @@ pub(crate) fn build_telemetry_snapshot(
         battery_charging: charging,
         media,
         meters: sample_meters(),
+        weather: prism_core::weather::cached(),
     }
 }
 

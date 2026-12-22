@@ -43,10 +43,12 @@ pub(crate) const SIG_WIDGET_MOVED: u32 = 1 << 11;
 pub(crate) const SIG_WIDGET_CLICK: u32 = 1 << 12;
 /// Botão direito num widget (menu).
 pub(crate) const SIG_WIDGET_MENU: u32 = 1 << 13;
+/// Arquivo solto sobre um widget (dados em `WIDGET_DROP`).
+pub(crate) const SIG_WIDGET_DROP: u32 = 1 << 14;
 
 /// Bits que o loop entrega direto ao handler (não viram `DesktopEvent`).
 pub(crate) const LOOP_SIGNALS: u32 =
-    SIG_WAKE | SIG_REPAINT | SIG_TRAY_MENU | SIG_TRAY_OPEN | SIG_WIDGET_MOVED | SIG_WIDGET_CLICK | SIG_WIDGET_MENU;
+    SIG_WAKE | SIG_REPAINT | SIG_TRAY_MENU | SIG_TRAY_OPEN | SIG_WIDGET_MOVED | SIG_WIDGET_CLICK | SIG_WIDGET_MENU | SIG_WIDGET_DROP;
 
 // ───────────── Timers (id = índice em DEBOUNCE_MS) ─────────────
 
@@ -74,6 +76,19 @@ thread_local! {
 pub(crate) fn widget_clicked(hwnd: HWND, x: i32, y: i32) {
     let _ = WIDGET_CLICK.try_with(|c| c.set((hwnd.0 as isize, x, y)));
     raise(SIG_WIDGET_CLICK);
+}
+
+thread_local! {
+    static WIDGET_DROP: std::cell::Cell<Option<(isize, i32, i32, std::path::PathBuf)>> = const { std::cell::Cell::new(None) };
+}
+
+pub(crate) fn widget_dropped(hwnd: HWND, x: i32, y: i32, path: std::path::PathBuf) {
+    let _ = WIDGET_DROP.try_with(|c| c.set(Some((hwnd.0 as isize, x, y, path))));
+    raise(SIG_WIDGET_DROP);
+}
+
+pub(crate) fn take_widget_drop() -> Option<(isize, i32, i32, std::path::PathBuf)> {
+    WIDGET_DROP.try_with(std::cell::Cell::take).ok().flatten()
 }
 
 pub(crate) fn widget_menu(hwnd: HWND) {

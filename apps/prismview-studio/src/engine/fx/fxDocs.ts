@@ -161,6 +161,7 @@ export const FX_FUNCTION_DOCS: readonly FxFunctionDoc[] = [
       { key: "gpu · vram_gb", desc: "Uso da GPU (%) e memória de vídeo em uso (GB)." },
       { key: "net_down · net_up", desc: "Download e upload em MB/s." },
       { key: "vol", desc: "Volume do sistema (%); 0 quando mudo." },
+      { key: "bright · bright_ok", desc: "Brilho da tela (%); bright_ok = 0 se o monitor não aceita controle." },
       { key: "disk · disk_free_gb", desc: "Ocupação (%) e espaço livre (GB) do disco do Windows." },
       { key: "host · model", desc: "Nome do computador." },
     ],

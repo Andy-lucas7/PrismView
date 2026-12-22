@@ -322,6 +322,16 @@ export const StudioEditor: React.FC<StudioEditorProps> = ({
     };
   }, []);
 
+  // Clima só é consultado enquanto o projeto aberto o usa.
+  const usesWeather = useMemo(() => /\bwi\(/.test(JSON.stringify(project)), [project]);
+  useEffect(() => {
+    if (!usesWeather || !isTauriRuntime()) return;
+    const refresh = () => void invokeCmd("refresh_weather").catch(() => {});
+    refresh();
+    const timer = window.setInterval(refresh, 60_000);
+    return () => window.clearInterval(timer);
+  }, [usesWeather]);
+
   const reactiveNeeds = useMemo(() => {
     let audio = false;
     let keyboard = false;

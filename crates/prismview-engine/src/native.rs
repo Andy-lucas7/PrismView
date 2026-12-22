@@ -1391,6 +1391,18 @@ impl NativeApp {
         } else {
             100
         };
+        // Clima: só consulta se alguma cena visível o lê (desligado por padrão no `weather`).
+        let wants_weather = self.formula_deps.intersects(DirtyFlags::WEATHER)
+            || self.renderer.as_ref().is_some_and(SceneRenderer::wants_weather)
+            || self.widgets.iter().any(WidgetRuntime::wants_weather);
+        if wants_weather {
+            let weather = prism_core::weather::current().unwrap_or_default();
+            if self.ctx.weather != weather {
+                self.ctx.weather = weather;
+                changed.insert(DirtyFlags::WEATHER);
+                self.widgets.iter_mut().for_each(WidgetRuntime::weather_changed);
+            }
+        }
         let meters = bus.meters();
         let sys = &mut self.ctx.system;
         if sys.meters != meters {
@@ -1474,10 +1486,13 @@ impl NativeApp {
     /// Reflete na hora o volume mudado por um toque (a telemetria só amostra a cada ~1,5 s).
     fn refresh_volume(&mut self) {
         let volume = prism_core::volume::get();
-        if self.ctx.system.meters.volume_percent == volume {
+        let brightness = prism_core::brightness::get();
+        let meters = &mut self.ctx.system.meters;
+        if meters.volume_percent == volume && meters.brightness_percent == brightness {
             return;
         }
-        self.ctx.system.meters.volume_percent = volume;
+        meters.volume_percent = volume;
+        meters.brightness_percent = brightness;
         if self.renderer.as_mut().is_some_and(|r| r.mark_dirty(DirtyFlags::SYSTEM_METERS)) {
             self.dirty = true;
         }
@@ -2098,6 +2113,19 @@ impl LoopHandler for NativeApp {
         if let Some(index) = self.widgets.iter().position(|w| w.window_id() == window) {
             self.widget_tap(index, [point.0 as f32, point.1 as f32]);
             self.governor.invalidate_frozen();
+        }
+    }
+
+    /// Arquivo solto num widget: só abre se caiu num botão "Abrir App", passando o arquivo a ele.
+    fn widget_file_dropped(&mut self, _host: &mut Win32DesktopHost, window: NativeWindowId, point: (i32, i32), path: std::path::PathBuf) {
+        let Some(w) = self.widgets.iter().find(|w| w.window_id() == window) else {
+            return;
+        };
+        let Some(app) = w.open_app_at([point.0 as f32, point.1 as f32]) else {
+            return;
+        };
+        if let Err(err) = crate::platform::windows::shell_open_with(&app, &path) {
+            eprintln!("[prismview-engine] arquivo solto: {err}");
         }
     }
 

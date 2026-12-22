@@ -129,3 +129,4 @@
 - `ShapeKind::{Gauge, Spectrum}`, camada `SHAPE` (Studio), gradiente/contorno de texto; `$sys(gpu|vram_gb|net_down|net_up|disk|disk_free_gb|vol)$` via `prism-core::{sysmetrics, volume}` (amostrados só se a cena lê: `DirtyFlags::SYSTEM_METERS`); toques `SET_VOLUME`/`TOGGLE_MUTE`.
 - Dependência FX de texto/progresso só vale para camadas TEXT / Bar / Gauge (os defaults das outras não podem acordar o desktop).
 - Galeria sem mídia e projeto em branco: `types/prismGallery.ts`.
+- Brilho (`prism-core::brightness`: `\\.\LCD` + DDC/CI; `$sys(bright|bright_ok)$`, `SET_BRIGHTNESS`) e clima (`prism-core::weather`: Open-Meteo, desligado até ter cidade em `native\weather.json`, cache de 30 min, só consulta se a cena lê `$wi`). Arquivo solto num botão OPEN_APP (.exe, sem hosts de script) abre nele (`shell_open_with`).

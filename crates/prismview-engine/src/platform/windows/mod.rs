@@ -58,7 +58,7 @@ pub use event_loop::{run, ControlFlow, LoopHandler, LoopProxy};
 pub use fonts::resolve_font_files;
 pub use monitors::Win32Monitor;
 pub use sensors::{SensorsConfig, Win32SystemSensors};
-pub use shell::{acquire_single_instance, instance_suffix, open_studio, set_windows_desktop_wallpaper, shell_open};
+pub use shell::{acquire_single_instance, instance_suffix, open_studio, set_windows_desktop_wallpaper, shell_open, shell_open_with};
 pub use tray::{parse_tray_enabled, TrayAction, WidgetAction};
 pub use widget::dragging as widget_dragging;
 #[allow(unused_imports)]
@@ -360,6 +360,11 @@ impl Win32DesktopHost {
         height: u32,
     ) -> PlatformResult<dcomp_surface::DCompSurfacePresenter> {
         dcomp_surface::DCompSurfacePresenter::new(gpu, window.hwnd(), width, height, true)
+    }
+
+    /// Último arquivo solto num widget: `(janela, x, y, caminho)`.
+    pub fn take_widget_drop(&self) -> Option<(NativeWindowId, i32, i32, std::path::PathBuf)> {
+        signals::take_widget_drop().map(|(hwnd, x, y, path)| (NativeWindowId(hwnd), x, y, path))
     }
 
     /// Último clique local em widget: `(janela, x, y)` em px do cliente.

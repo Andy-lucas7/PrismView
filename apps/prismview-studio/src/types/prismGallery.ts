@@ -138,6 +138,23 @@ export function createGalleryTemplates(): PrismProject[] {
         ...f.button([256, 40, 60, 52], "Mudo", "TOGGLE_MUTE"),
       ];
     }),
+    widget("brightness", "Brilho da Tela", 340, 130, (f) => {
+      const bar = f.meter([24, 62, 292, 22], "BRIGHTNESS", "#FDE68A");
+      bar.clickAction = "SET_BRIGHTNESS";
+      return [
+        f.card(),
+        f.text([24, 22, 292, 24], "Brilho $sys(bright)$%", 16, 600, INK, { align: "left" }),
+        bar,
+        f.text([24, 94, 292, 20], "$if(sys(bright_ok), 'Toque na barra para ajustar', 'Este monitor não aceita controle de brilho')$", 11, 400, MUTED, { align: "left" }),
+      ];
+    }),
+    widget("weather", "Clima", 300, 180, (f) => [
+      f.card(),
+      f.text([24, 22, 252, 24], "$wi(city)$", 15, 600, MUTED, { align: "left" }),
+      f.text([24, 52, 252, 70], "$wi(temp)$°", 60, 300, INK, { align: "left" }),
+      f.text([24, 128, 252, 24], "$if(wi(temp) = '--', 'Clima desligado', wi(cond))$", 15, 500, MUTED, { align: "left" }),
+      f.text([24, 154, 252, 16], "$if(wi(temp) = '--', 'Ative a cidade no Studio, aba Globais', '')$", 9, 400, MUTED, { align: "left" }),
+    ]),
     widget("spectrum", "Visualizador de Áudio", 460, 170, (f) => [
       f.card("#0B0B12", 0.7),
       f.shape([24, 24, 412, 122], { type: "SPECTRUM", color: "#7DD3FC", color2: "#C4B5FD", gradientAngle: 0, colorAlpha: 1, radius: 4 }, "Visualizador"),

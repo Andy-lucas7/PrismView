@@ -272,7 +272,8 @@ export type ClickAction =
   | "SET_GLOBAL"
   | "NEXT_GLOBAL_LIST"
   | "SET_VOLUME"
-  | "TOGGLE_MUTE";
+  | "TOGGLE_MUTE"
+  | "SET_BRIGHTNESS";
 export type BlendModeCss =
   | "normal"
   | "screen"
@@ -464,7 +465,7 @@ export interface SceneLayer {
     maxWidth?: number;
   };
   progress?: {
-    source: "MEDIA" | "CPU" | "RAM" | "BATTERY" | "GPU" | "DISK" | "VOLUME";
+    source: "MEDIA" | "CPU" | "RAM" | "BATTERY" | "GPU" | "DISK" | "VOLUME" | "BRIGHTNESS";
     fillColor: string;
     fillAlpha: number;
     trackColor: string;
@@ -521,6 +522,8 @@ export interface LiveTelemetry {
   disk_percent?: number;
   disk_free_gb?: number;
   volume_percent?: number | null;
+  brightness_percent?: number | null;
+  weather?: { temp_c: number | null; condition: string; code: number; city: string; is_day: boolean } | null;
   battery_percent: number;
   battery_charging: boolean;
   media: {

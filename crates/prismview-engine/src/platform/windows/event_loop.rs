@@ -24,7 +24,7 @@ use ::windows::Win32::UI::WindowsAndMessaging::{
     MSG, MWMO_INPUTAVAILABLE, PM_REMOVE, QS_ALLINPUT, WM_QUIT,
 };
 
-use super::signals::{SIG_REPAINT, SIG_TRAY_MENU, SIG_TRAY_OPEN, SIG_WAKE, SIG_WIDGET_CLICK, SIG_WIDGET_MENU, SIG_WIDGET_MOVED};
+use super::signals::{SIG_REPAINT, SIG_TRAY_MENU, SIG_TRAY_OPEN, SIG_WAKE, SIG_WIDGET_CLICK, SIG_WIDGET_DROP, SIG_WIDGET_MENU, SIG_WIDGET_MOVED};
 use super::window::{WM_PRISM_EXIT, WM_PRISM_WAKE};
 use super::Win32DesktopHost;
 use crate::platform::DesktopEvent;
@@ -70,6 +70,14 @@ pub trait LoopHandler {
     fn widget_menu_requested(&mut self, _host: &mut Win32DesktopHost, _window: crate::platform::NativeWindowId) {}
 
     /// Clique solto num widget travado: janela + ponto em px do cliente.
+    fn widget_file_dropped(
+        &mut self,
+        _host: &mut Win32DesktopHost,
+        _window: crate::platform::NativeWindowId,
+        _point: (i32, i32),
+        _path: std::path::PathBuf,
+    ) {
+    }
     fn widget_clicked(&mut self, _host: &mut Win32DesktopHost, _window: crate::platform::NativeWindowId, _point: (i32, i32)) {}
 
     /// Fila vazia: renderizar se preciso e decidir como dormir.
@@ -241,6 +249,11 @@ pub fn run<H: LoopHandler>(host: &mut Win32DesktopHost, handler: &mut H) -> i32 
         if loop_signals & SIG_WIDGET_MENU != 0 {
             if let Some(window) = host.take_widget_menu() {
                 handler.widget_menu_requested(host, window);
+            }
+        }
+        if loop_signals & SIG_WIDGET_DROP != 0 {
+            if let Some((window, x, y, path)) = host.take_widget_drop() {
+                handler.widget_file_dropped(host, window, (x, y), path);
             }
         }
         if loop_signals & SIG_WIDGET_CLICK != 0 {

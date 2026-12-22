@@ -217,6 +217,8 @@ pub enum TouchActionType {
     /// Volume = posição horizontal do toque na camada.
     SetVolume,
     ToggleMute,
+    /// Brilho = posição horizontal do toque na camada.
+    SetBrightness,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]

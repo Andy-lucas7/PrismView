@@ -13,6 +13,8 @@
 //!
 //! O wndproc só lê flags do `GWLP_USERDATA` e seta sinais (sem `RefCell`, sem alocação).
 
+use ::windows::Win32::UI::Shell::{DragAcceptFiles, DragFinish, DragQueryFileW, DragQueryPoint, HDROP};
+use ::windows::Win32::UI::WindowsAndMessaging::WM_DROPFILES;
 use ::windows::core::{w, PCWSTR};
 use ::windows::Win32::Foundation::{
     GetLastError, BOOL, COLORREF, ERROR_CLASS_ALREADY_EXISTS, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM,
@@ -120,6 +122,7 @@ impl WidgetWindow {
                 let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), 255, LWA_ALPHA);
             }
             this.apply_z_order(cfg.always_on_top);
+            DragAcceptFiles(hwnd, true);
             let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
             Ok(this)
         }
@@ -395,6 +398,20 @@ unsafe extern "system" fn widget_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, l
             // Captura perdida no meio do arrasto (Alt+Tab, menu): grava onde parou.
             if DRAG.take().is_some_and(|d| d.moved) {
                 signals::raise(SIG_WIDGET_MOVED);
+            }
+            LRESULT(0)
+        }
+        WM_DROPFILES => {
+            let drop = HDROP(wparam.0 as *mut _);
+            let mut point = POINT::default();
+            let _ = DragQueryPoint(drop, &mut point);
+            // Só o 1º arquivo: um botão abre um arquivo por vez.
+            let mut name = [0u16; 32768];
+            let len = DragQueryFileW(drop, 0, Some(&mut name)) as usize;
+            DragFinish(drop);
+            if len > 0 {
+                let path = std::path::PathBuf::from(String::from_utf16_lossy(&name[..len]));
+                signals::widget_dropped(hwnd, point.x, point.y, path);
             }
             LRESULT(0)
         }

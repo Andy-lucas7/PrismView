@@ -71,6 +71,8 @@ pub struct LiveTelemetryDto {
     pub media: LiveMediaDto,
     #[serde(flatten)]
     pub meters: prism_core::sysmetrics::Meters,
+    /// Só o que já está em cache (a consulta é pedida por `refresh_weather`).
+    pub weather: Option<prism_core::fx::WeatherTelemetry>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -570,6 +572,23 @@ fn dismiss_legacy_migration_notice(state: tauri::State<'_, SharedState>) -> Resu
 }
 
 #[tauri::command]
+fn get_weather_city() -> Option<String> {
+    prism_core::weather::city()
+}
+
+/// Cidade vazia desliga o clima.
+#[tauri::command]
+fn set_weather_city(city: String) -> Result<(), String> {
+    prism_core::weather::set_city(Some(&city)).map_err(|e| e.to_string())
+}
+
+/// Atualiza o clima (no máximo a cada 30 min) enquanto a prévia tem `$wi(...)$`.
+#[tauri::command]
+fn refresh_weather() {
+    let _ = prism_core::weather::current();
+}
+
+#[tauri::command]
 fn get_live_telemetry(state: tauri::State<'_, SharedState>) -> Result<LiveTelemetryDto, String> {
     let media_cache = {
         let st = state.lock().map_err(|e| e.to_string())?;
@@ -793,6 +812,9 @@ pub fn run() {
             espectro::export_prismfx,
             espectro::save_espectro_texture,
             get_live_telemetry,
+            get_weather_city,
+            set_weather_city,
+            refresh_weather,
             media_control,
             click_open::open_click_target,
             set_studio_reactive_sensors,

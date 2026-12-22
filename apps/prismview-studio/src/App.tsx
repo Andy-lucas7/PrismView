@@ -2627,8 +2627,11 @@ const StudioHubApp: React.FC = () => {
                       >
                         <div
                           data-hub-inner={w.id}
-                          className="w-full max-w-[340px]"
-                          style={{ aspectRatio: `${w.widget.width} / ${w.widget.height}` }}
+                          className="w-full"
+                          style={{
+                            aspectRatio: `${w.widget.width} / ${w.widget.height}`,
+                            maxWidth: Math.min(340, (170 * w.widget.width) / w.widget.height),
+                          }}
                         >
                           <HubThumbnail project={w} />
                         </div>
@@ -2852,8 +2855,11 @@ const StudioHubApp: React.FC = () => {
                           {isWidgetTpl ? (
                             <div
                               data-hub-inner={tpl.id}
-                              className="w-full max-w-[290px] p-3"
-                              style={{ aspectRatio: `${tpl.widget.width} / ${tpl.widget.height}` }}
+                              className="w-full p-3"
+                              style={{
+                                aspectRatio: `${tpl.widget.width} / ${tpl.widget.height}`,
+                                maxWidth: Math.min(290, (170 * tpl.widget.width) / tpl.widget.height),
+                              }}
                             >
                               <HubThumbnail project={tpl} />
                             </div>

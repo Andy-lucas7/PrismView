@@ -182,7 +182,7 @@ pub struct MediaTelemetry {
     pub updated_at_ms: f64,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct WeatherTelemetry {
     pub temp_c: Option<f32>,
     pub condition: String,
@@ -1387,7 +1387,7 @@ impl<'a> Parser<'a> {
 
     fn eval_sys(&mut self, name: &str, k: &str) -> KVal {
         self.deps.insert(DirtyFlags::SYSTEM_METRICS);
-        if matches!(k, "gpu" | "vram_gb" | "net_down" | "net_up" | "disk" | "disk_free_gb" | "vol" | "volume") {
+        if matches!(k, "gpu" | "vram_gb" | "net_down" | "net_up" | "disk" | "disk_free_gb" | "vol" | "volume" | "bright" | "bright_ok") {
             self.deps.insert(DirtyFlags::SYSTEM_METERS);
         }
         let ctx = self.ctx;
@@ -1400,6 +1400,8 @@ impl<'a> Parser<'a> {
                 "ram_total_gb" | "mtot_gb" => KVal::of_text(fixed(f64::from(t.ram_total_gb), 1)),
                 "host" | "model" => KVal::of_text(t.hostname.clone()),
                 "vol" | "volume" => KVal::of_num(f64::from(t.meters.volume_percent.unwrap_or(0.0))),
+                "bright" => t.meters.brightness_percent.map_or_else(|| KVal::of_text("--"), |v| KVal::of_num(f64::from(v))),
+                "bright_ok" => KVal::of_bool(t.meters.brightness_percent.is_some()),
                 "gpu" => KVal::of_num(round_half_up(f64::from(t.meters.gpu_percent.unwrap_or(0.0)))),
                 "vram_gb" => KVal::of_text(fixed(f64::from(t.meters.vram_used_gb.unwrap_or(0.0)), 1)),
                 "net_down" => KVal::of_text(fixed(f64::from(t.meters.net_down_mbps), 1)),
@@ -1461,6 +1463,8 @@ impl<'a> Parser<'a> {
 
     fn eval_wi(&mut self, k: &str) -> KVal {
         self.deps.insert(DirtyFlags::WEATHER);
+        // A telemetria periódica é o relógio que revisa o clima.
+        self.deps.insert(DirtyFlags::SYSTEM_METRICS);
         let ctx = self.ctx;
         let w = &ctx.weather;
         match k {
