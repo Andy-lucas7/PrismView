@@ -1,6 +1,7 @@
 // Contrato de layout de texto Estúdio × motor: `npm test`.
 // Os casos (`crates/prism-core/src/text_layout_cases.json`) são medidos de verdade no motor por
-// `cargo test -p prismview-engine` (core/text.rs); aqui validamos o arquivo e as constantes do
+// `cargo test -p prismview-engine` (core/text.rs, com a lib Nivra), que confere também a entrelinha
+// 1.06 e a quebra só entre palavras; aqui validamos o arquivo e as constantes do
 // Estúdio das quais a paridade depende, para que mudar só um lado quebre o teste.
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -12,7 +13,6 @@ const here = dirname(fileURLToPath(import.meta.url));
 const repo = resolve(here, "../../..");
 const casesPath = resolve(repo, "crates/prism-core/src/text_layout_cases.json");
 const compositorPath = resolve(here, "../src/components/UnifiedCompositor.tsx");
-const enginePath = resolve(repo, "crates/prismview-engine/src/core/text.rs");
 
 interface Fields {
   name?: string;
@@ -92,19 +92,11 @@ test("invariância de escala: tolerância e tamanhos válidos", () => {
   assert.ok(s.tolerance > 0 && s.tolerance <= 0.05);
 });
 
-test("entrelinha 1.06 e tolerância de quebra iguais nos dois lados", () => {
+test("entrelinha 1.06 e quebra só em espaços no Estúdio", () => {
   const compositor = readFileSync(compositorPath, "utf8");
-  const engine = readFileSync(enginePath, "utf8");
   assert.match(compositor, /lineHeight:\s*1\.06/, "Estúdio mudou a entrelinha (motor usa 1.06)");
-  assert.match(engine, /size \* \(1\.06 \+ spacing\)/, "motor mudou a entrelinha (Estúdio usa 1.06)");
-  // O Estúdio só quebra em espaços (pre-wrap + break-word); o motor usa Wrap::Word e estende a caixa.
+  // O Estúdio só quebra em espaços (pre-wrap + break-word); o motor quebra entre palavras e estende a caixa.
   assert.match(compositor, /whiteSpace:\s*textMaxWPx > 0 \? "pre-wrap" : "pre"/);
-  assert.match(engine, /Wrap::Word\b/);
-  assert.doesNotMatch(
-    engine.slice(engine.indexOf("fn shape_layout"), engine.indexOf("const WRAP_TOLERANCE_REL")),
-    /Wrap::WordOrGlyph/,
-    "o motor voltou a quebrar palavras no meio"
-  );
 });
 
 test("o motor não escala a caixa do texto sozinho", () => {

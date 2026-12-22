@@ -4,34 +4,21 @@
 //! troca a *rasterização*: cada glifo vira contorno vetorial, o mapa vertical por glifo estica
 //! as hastes (barras, diagonais e curvas mantêm espessura e raio) e o resultado é preenchido com
 //! antialiasing (tiny-skia, 2× supersample quando cabe) numa textura branca pré-multiplicada,
-//! igual à que o glyphon produziria. Roda só quando texto/tamanho/estiramento mudam.
+//! igual à do texto comum. Roda só quando texto/tamanho/estiramento mudam.
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use cosmic_text::{fontdb, Buffer, FontSystem};
+use cosmic_text::{fontdb, FontSystem};
+use nivra::text::{GlyphStretcher, StretchJob, StretchedRaster};
 use prism_core::ttf_parser::{Face, Tag};
 use prism_core::vstem::{self, Contour, FontLines, StemParams};
 use resvg::tiny_skia::{FillRule, Paint, PathBuilder, Pixmap, Transform};
 
-/// Origem de glifos: um `Buffer` do cosmic-text deslocado em `(ox, oy)` px dentro da caixa de texto.
-pub struct GlyphSource<'a> {
-    pub buffer: &'a Buffer,
-    pub ox: f32,
-    pub oy: f32,
-}
-
 /// Cache de métricas por face/peso (a análise por glifo é refeita só quando o texto muda).
 #[derive(Default)]
-pub struct StemCache {
+pub struct StemStretcher {
     lines: HashMap<(fontdb::ID, u16), Arc<FontLines>>,
-}
-
-/// Textura pronta (RGBA8 pré-multiplicado, branco).
-pub struct Raster {
-    pub width: u32,
-    pub height: u32,
-    pub rgba: Vec<u8>,
 }
 
 struct Placed {
@@ -45,27 +32,30 @@ struct Placed {
 /// Limite de pixels do buffer supersampled (≈ 3 Mpx): acima disso rasteriza em 1×.
 const SUPERSAMPLE_MAX_PIXELS: u64 = 3_000_000;
 
-/// Rasteriza `sources` com `stretch` (≥ 1). `width`/`height` = tamanho da textura útil (px, já com
-/// `pad` e com a altura esticada). Devolve `None` se nada pôde ser desenhado (o chamador cai no
-/// caminho comum do glyphon).
-#[allow(clippy::too_many_arguments)]
-pub fn rasterize(
+impl GlyphStretcher for StemStretcher {
+    fn rasterize(&mut self, fonts: &mut FontSystem, job: &StretchJob<'_>) -> Option<StretchedRaster> {
+        rasterize(fonts, &mut self.lines, job)
+    }
+
+    fn clear(&mut self) {
+        self.lines.clear();
+    }
+}
+
+/// Rasteriza o texto com `job.stretch` (≥ 1). `None` se nada pôde ser desenhado (o texto sai pelo
+/// caminho comum da Nivra).
+fn rasterize(
     fs: &mut FontSystem,
-    cache: &mut StemCache,
-    sources: &[GlyphSource<'_>],
-    stretch: f32,
-    compensation: f32,
-    weight: u16,
-    width: u32,
-    height: u32,
-    pad: f32,
-) -> Option<Raster> {
+    lines_cache: &mut HashMap<(fontdb::ID, u16), Arc<FontLines>>,
+    job: &StretchJob<'_>,
+) -> Option<StretchedRaster> {
+    let StretchJob { runs, stretch, stem_compensation: compensation, weight, width, height, pad } = *job;
     if width == 0 || height == 0 {
         return None;
     }
     // 1. Posição de cada glifo (mesma conta de `LayoutGlyph::physical`, sem arredondar).
     let mut placed: Vec<Placed> = Vec::new();
-    for src in sources {
+    for src in runs {
         for run in src.buffer.layout_runs() {
             for g in run.glyphs.iter() {
                 placed.push(Placed {
@@ -97,7 +87,6 @@ pub fn rasterize(
     let mut pb = PathBuilder::new();
     let mut any = false;
     for (font_id, idxs) in by_font {
-        let lines_cache = &mut cache.lines;
         let drawn = fs
             .db()
             .with_face_data(font_id, |data, index| {
@@ -178,5 +167,5 @@ pub fn rasterize(
         }
         out
     };
-    Some(Raster { width, height, rgba })
+    Some(StretchedRaster { width, height, rgba })
 }

@@ -19,7 +19,7 @@ pub const OP_CLOSE: f32 = 2.0;
 
 /// Entrelinha (paridade com `UnifiedCompositor.tsx` e `core/text.rs`).
 pub const LINE_HEIGHT: f32 = 1.06;
-/// Folga de quebra (igual a `WRAP_TOLERANCE_*` de `core/text.rs`).
+/// Folga de quebra (igual a `WRAP_TOLERANCE_*` de `text.rs` da Nivra).
 const WRAP_TOLERANCE_REL: f32 = 0.03;
 const WRAP_TOLERANCE_EM: f32 = 0.08;
 /// Limites de entrada.

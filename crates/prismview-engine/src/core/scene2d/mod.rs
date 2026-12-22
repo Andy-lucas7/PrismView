@@ -54,7 +54,7 @@ use super::glass::{
     GlyphSource,
 };
 use super::gpu::{FrameStatus, GpuContext, WindowSurface};
-use super::text::{FontResolver, TextAlignment, TextLayout, TextSpec, TextSystem};
+use super::text::{text_system, FontResolver, TextAlignment, TextLayout, TextSpec, TextSystem};
 use crate::platform::GpuVideoFrame;
 
 mod geometry;
@@ -235,7 +235,7 @@ impl SceneRenderer {
             svgs: SvgCache::default(),
             touch_table: Vec::new(),
             touch_index: HashMap::new(),
-            text: TextSystem::new(gpu.device(), gpu.queue()),
+            text: text_system(gpu.device(), gpu.queue()),
             images: ImageCache::default(),
             text_bindings: HashMap::new(),
             key_scratch: String::with_capacity(64),
@@ -433,7 +433,7 @@ impl SceneRenderer {
     }
 
     pub fn create_canvas(&self, gpu: &GpuContext) -> Canvas {
-        let mut canvas = self.compositor.create_canvas(gpu.device());
+        let mut canvas = Canvas::new(self.compositor.create_canvas(gpu.device()));
         canvas.glass = Some(self.glass.create_layer(gpu.device()));
         canvas
     }
@@ -1086,19 +1086,20 @@ impl SceneRenderer {
                 if capture_backdrop {
                     compositor.render_before_first_marker(encoder, &bd.view, clear, canvas);
                 }
+            }
+            let nivra::compositor::Canvas { backdrop, glass: glass_layer, .. } = &mut **canvas;
+            if let (Some(bd), Some(layer)) = (backdrop.as_ref(), glass_layer.as_mut()) {
                 let bd_view = &bd.view;
                 let bd_ver = bd.version;
-                if let Some(layer) = canvas.glass.as_mut() {
-                    glass.prepare(
-                        gpu.device(),
-                        gpu.queue(),
-                        encoder,
-                        layer,
-                        backdrop_token,
-                        |_| Some((bd_view, bd_ver)),
-                        |key| text.texture_view(key),
-                    );
-                }
+                glass.prepare(
+                    gpu.device(),
+                    gpu.queue(),
+                    encoder,
+                    layer,
+                    backdrop_token,
+                    |_| Some((bd_view, bd_ver)),
+                    |key| text.texture_view(key),
+                );
             }
             let canvas_ref = &*canvas;
             let glass_ref = &*glass;
@@ -1137,12 +1138,12 @@ impl SceneRenderer {
 
             // 2) Prepara pirâmide de blur + normais de glifo só dos vidros deste estágio contra `bd_snap`.
             let stage_tok = backdrop_token.wrapping_mul(31).wrapping_add(si as u64 + 1);
-            let Canvas {
+            let nivra::compositor::Canvas {
                 backdrop_snap,
                 glass: glass_layer,
                 stage_markers,
                 ..
-            } = canvas;
+            } = &mut **canvas;
             if let (Some(snap), Some(layer)) = (backdrop_snap.as_ref(), glass_layer.as_mut()) {
                 let snap_view = &snap.view;
                 let snap_ver = snap.version;

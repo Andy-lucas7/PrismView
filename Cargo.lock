@@ -2859,6 +2859,20 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "650eef8c711430f1a879fdd01d4745a7deea475becfb90269c06775983bbf086"
 
 [[package]]
+name = "nivra"
+version = "0.1.1"
+source = "git+https://github.com/Andy-lucas7/nivra?tag=v0.1.1#394488b4ee7899c7513b14ff05011c5db14f0db2"
+dependencies = [
+ "bytemuck",
+ "cosmic-text",
+ "glyphon",
+ "image",
+ "pollster",
+ "raw-window-handle",
+ "wgpu",
+]
+
+[[package]]
 name = "num-conv"
 version = "0.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3461,10 +3475,10 @@ dependencies = [
  "cosmic-text",
  "glam",
  "gltf",
- "glyphon",
  "image",
  "meshopt",
  "naga",
+ "nivra",
  "pollster",
  "prism-core",
  "raw-window-handle",
