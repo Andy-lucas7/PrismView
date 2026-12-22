@@ -22,10 +22,23 @@ pub struct SingleInstance {
     _handle: HANDLE,
 }
 
+/// Só em builds de teste: `PRISMVIEW_INSTANCE=x` isola mutex e pipe, para medir um motor novo
+/// sem derrubar o instalado (use junto de um `APPDATA` próprio).
+pub fn instance_suffix() -> String {
+    if !cfg!(debug_assertions) {
+        return String::new();
+    }
+    std::env::var("PRISMVIEW_INSTANCE").map(|v| format!("_{v}")).unwrap_or_default()
+}
+
 /// `Ok(Some)` = esta é a única instância; `Ok(None)` = já existe outro motor nesta sessão.
 pub fn acquire_single_instance() -> PlatformResult<Option<SingleInstance>> {
-    // SAFETY: nome literal terminado em NUL; atributos padrão.
-    let handle = unsafe { CreateMutexW(None, true, w!("Local\\PrismViewEngine")) }
+    let name: Vec<u16> = format!("Local\\PrismViewEngine{}", instance_suffix())
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+    // SAFETY: `name` termina em NUL e vive até o fim da chamada.
+    let handle = unsafe { CreateMutexW(None, true, PCWSTR(name.as_ptr())) }
         .map_err(|e| PlatformError::Os(format!("CreateMutexW: {e}")))?;
     // SAFETY: lido logo após CreateMutexW (que sempre define o último erro).
     if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {

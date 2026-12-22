@@ -35,6 +35,7 @@ mod util;
 pub mod video;
 mod visibility;
 pub mod widget;
+mod widget_drag;
 mod win_events;
 mod window;
 pub mod workerw;
@@ -55,8 +56,9 @@ pub use event_loop::{run, ControlFlow, LoopHandler, LoopProxy};
 pub use fonts::resolve_font_files;
 pub use monitors::Win32Monitor;
 pub use sensors::{SensorsConfig, Win32SystemSensors};
-pub use shell::{acquire_single_instance, open_studio, set_windows_desktop_wallpaper, shell_open};
-pub use tray::{parse_tray_enabled, TrayAction};
+pub use shell::{acquire_single_instance, instance_suffix, open_studio, set_windows_desktop_wallpaper, shell_open};
+pub use tray::{parse_tray_enabled, TrayAction, WidgetAction};
+pub use widget::dragging as widget_dragging;
 #[allow(unused_imports)]
 pub use video::{MfVideoDecoder, VideoOutputOptions, VIDEO_TEXTURE_FORMAT};
 pub use widget::{WidgetWindow, WidgetWindowConfig};
@@ -244,8 +246,17 @@ impl Win32DesktopHost {
     }
 
     /// Exibe o menu de contexto nativo da bandeja e devolve a ação escolhida.
-    pub fn show_tray_menu(&self, paused: bool) -> Option<TrayAction> {
-        self.tray.show_context_menu(paused)
+    pub fn show_tray_menu(&self, paused: bool, has_widgets: bool) -> Option<TrayAction> {
+        self.tray.show_context_menu(paused, has_widgets)
+    }
+
+    pub fn show_widget_menu(&self, locked: bool, always_on_top: bool, click_through: bool) -> Option<WidgetAction> {
+        self.tray.show_widget_menu(locked, always_on_top, click_through)
+    }
+
+    pub fn take_widget_menu(&self) -> Option<NativeWindowId> {
+        let hwnd = signals::take_widget_menu();
+        (hwnd != 0).then(|| id_from_hwnd(HWND(hwnd as *mut core::ffi::c_void)))
     }
 
     /// Monitores atuais (sem alocar).

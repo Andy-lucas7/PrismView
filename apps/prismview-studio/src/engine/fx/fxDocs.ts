@@ -1,7 +1,7 @@
 /**
  * Documentação do motor de fórmulas `ƒx` (`$...$`) — fonte única da Ajuda do app.
  *
- * Fica em arquivo próprio para NÃO entrar no bundle leve do desktop (`desktop.tsx` só importa o
+ * Fica em arquivo próprio para NÃO entrar no bundle leve do desktop (o que desenha o desktop é o motor nativo; o bundle do Studio só importa o
  * avaliador). A lista de funções vem de `FX_FUNCTION_NAMES` (`fxEngine.ts`): como cada verbete
  * declara `names: FxFunctionName[]`, o `tsc` e `tests/fxDocs.test.ts` impedem que o parser (TS
  * e `crates/prism-core/src/fx.rs`) ganhe uma função sem verbete, e cada exemplo é AVALIADO pelo

@@ -19,7 +19,6 @@ mod click_open;
 
 use bg_monitor::*;
 use font_bytes::*;
-use tray::*;
 use widgets::*;
 use session::*;
 use package::*;
@@ -36,9 +35,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
-use tauri::menu::{Menu, MenuItem};
-use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Emitter, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+use tauri::{AppHandle, Emitter, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder};
 use uuid::Uuid;
 use windows::core::{PCWSTR, PWSTR};
 use windows::Win32::Foundation::HWND;
@@ -98,24 +95,9 @@ pub struct VisibilityEventPayload {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct CursorEventPayload {
-    pub x: f32,
-    pub y: f32,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ExportPackageResult {
     pub archive_path: String,
     pub file_name: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct WindowBootstrapDto {
-    pub project: Option<Value>,
-    pub visible: bool,
-    pub telemetry: LiveTelemetryDto,
-    #[serde(default)]
-    pub monitor: Option<MonitorInfoDto>,
 }
 
 #[derive(Default)]
@@ -123,27 +105,17 @@ struct AppRuntimeState {
     active_wallpaper: Option<Value>,
     monitors: Vec<MonitorInfoDto>,
     monitor_visibility: HashMap<String, bool>,   // monitor_id -> desktop uncovered
-    pinned_widgets: HashMap<String, Value>,
-    widget_labels: HashMap<String, String>,      // window_label -> widget_id
-    ready_windows: HashSet<String>,
-    parallax_targets: HashSet<String>,
-    audio_targets: HashSet<String>,
-    keyboard_targets: HashSet<String>,
     studio_audio_active: bool,
     studio_keyboard_active: bool,
-    dirty_widget_saves: HashMap<String, Instant>,
     media_cache: Arc<Mutex<LiveMediaDto>>,
     gsmtc: Option<Arc<GsmtcHandle>>,
     reactive_sensors: Option<Arc<ReactiveSensorsHandle>>,
-    last_worker_w: isize,
     pending_recovery_at: Option<Instant>,
     force_vis_resync: bool,
     manual_paused: bool,
     desktop_visible: bool,
-    allow_exit: bool,
-    /// Logoff/desligamento ou saída do app em curso: janelas de widget destruídas agora NÃO
-    /// significam "desafixar" (senão a sessão seria salva sem widgets).
-    shutting_down: bool,
+    /// Widgets da sessão antiga (WebView) ainda não migrados para o motor.
+    legacy_widgets: Vec<String>,
     legacy_migration_notice: Option<String>,
 }
 
@@ -409,18 +381,6 @@ fn wide_null(s: &str) -> Vec<u16> {
 
 type SharedState = Arc<Mutex<AppRuntimeState>>;
 
-fn percent_encode_query(raw: &str) -> String {
-    let mut out = String::with_capacity(raw.len());
-    for b in raw.bytes() {
-        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
-            out.push(b as char);
-        } else {
-            out.push_str(&format!("%{:02X}", b));
-        }
-    }
-    out
-}
-
 fn sanitize_name(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len());
     let mut prev_sep = false;
@@ -492,16 +452,17 @@ fn ensure_monitors_loaded(st: &mut AppRuntimeState) -> Vec<MonitorInfoDto> {
 }
 
 fn build_runtime_state(st: &AppRuntimeState) -> RuntimeStateDto {
-    let locked_widget_ids = st
-        .pinned_widgets
-        .iter()
-        .filter(|(_, val)| {
-            val.pointer("/widget/locked")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false)
-        })
-        .map(|(k, _)| k.clone())
-        .collect();
+    let pinned = widgets::instances();
+    let project_ids = |only_locked: bool| {
+        let mut ids: Vec<String> = pinned
+            .iter()
+            .filter(|(_, locked)| *locked || !only_locked)
+            .map(|(id, _)| project_of(id).to_string())
+            .collect();
+        ids.sort();
+        ids.dedup();
+        ids
+    };
     let active_wallpaper_id = st
         .active_wallpaper
         .as_ref()
@@ -512,8 +473,8 @@ fn build_runtime_state(st: &AppRuntimeState) -> RuntimeStateDto {
         paused: st.manual_paused,
         desktop_visible: st.desktop_visible,
         active_wallpaper_id,
-        pinned_widget_ids: st.pinned_widgets.keys().cloned().collect(),
-        locked_widget_ids,
+        pinned_widget_ids: project_ids(false),
+        locked_widget_ids: project_ids(true),
         monitors: st.monitors.clone(),
         legacy_migration_notice: st.legacy_migration_notice.clone(),
         warnings: Vec::new(),
@@ -547,7 +508,6 @@ fn list_monitors(state: tauri::State<'_, SharedState>) -> Result<Vec<MonitorInfo
 /// (conversor, exe ausente, pipe) voltam como erro para a UI; não existe mais wallpaper WebView.
 #[tauri::command]
 async fn apply_desktop_wallpaper(
-    app: AppHandle,
     state: tauri::State<'_, SharedState>,
     engine: tauri::State<'_, native_engine::SharedEngine>,
     project: Value,
@@ -561,14 +521,12 @@ async fn apply_desktop_wallpaper(
         // Autosave do wallpaper ativo: só cena + LOAD_SCENE_FILE; o `.prism` em `packages/`
         // é refeito apenas no "Aplicar" explícito (re-zipar vídeos grandes a cada pausa custa CPU/SSD).
         let warnings = engine_arc.apply_project(&project, !autosave.unwrap_or(false))?;
-        let has_widgets = {
+        {
             let mut st = state_arc.lock().map_err(|e| e.to_string())?;
             st.active_wallpaper = Some(project);
             save_session_from_state(&st);
-            !st.pinned_widgets.is_empty()
-        };
-        ensure_engine_login_autostart(has_widgets);
-        sync_studio_tray_visibility(&app, &state_arc);
+        }
+        ensure_engine_login_autostart();
         let st = state_arc.lock().map_err(|e| e.to_string())?;
         let mut dto = build_runtime_state(&st);
         dto.warnings = warnings;
@@ -582,7 +540,6 @@ async fn apply_desktop_wallpaper(
 /// dele). O motor desenha todos os monitores juntos, então `monitor_id` limpa tudo.
 #[tauri::command]
 async fn clear_desktop_wallpaper(
-    app: AppHandle,
     state: tauri::State<'_, SharedState>,
     monitor_id: Option<String>,
 ) -> Result<RuntimeStateDto, String> {
@@ -590,7 +547,6 @@ async fn clear_desktop_wallpaper(
     let _ = monitor_id;
     tauri::async_runtime::spawn_blocking(move || {
         clear_wallpaper_inner(&state_arc)?;
-        sync_studio_tray_visibility(&app, &state_arc);
         let st = state_arc.lock().map_err(|e| e.to_string())?;
         Ok(build_runtime_state(&st))
     })
@@ -676,7 +632,6 @@ pub fn run() {
 
     let state_for_setup = Arc::clone(&shared_state);
     let stop_for_setup = Arc::clone(&stop_flag);
-    let state_for_events = Arc::clone(&shared_state);
     let state_for_run = Arc::clone(&shared_state);
     let stop_for_run = Arc::clone(&stop_flag);
 
@@ -689,101 +644,6 @@ pub fn run() {
         .manage(native_engine::new_state())
         .setup(move |app| {
             let _ = ASSET_SCOPE.set(app.asset_protocol_scope());
-            let open_item =
-                MenuItem::with_id(app, "open_studio", "Abrir PrismView", true, None::<&str>)?;
-            let toggle_pause =
-                MenuItem::with_id(app, "toggle_pause", "Pausar / Retomar", true, None::<&str>)?;
-            let toggle_autostart = MenuItem::with_id(
-                app,
-                "toggle_autostart",
-                if is_autostart_enabled_inner() {
-                    "✓ Iniciar com o Windows"
-                } else {
-                    "Iniciar com o Windows"
-                },
-                true,
-                None::<&str>,
-            )?;
-            let unlock_widgets =
-                MenuItem::with_id(app, "unlock_widgets", "Destravar Widgets", true, None::<&str>)?;
-            let clear_wp =
-                MenuItem::with_id(app, "clear_wp", "Remover Wallpaper", true, None::<&str>)?;
-            let quit_item =
-                MenuItem::with_id(app, "quit_all", "Sair", true, None::<&str>)?;
-            let menu = Menu::with_items(
-                app,
-                &[
-                    &open_item,
-                    &toggle_pause,
-                    &toggle_autostart,
-                    &unlock_widgets,
-                    &clear_wp,
-                    &quit_item,
-                ],
-            )?;
-
-            let st_menu = Arc::clone(&state_for_setup);
-            let autostart_item = toggle_autostart.clone();
-            let mut tray_builder = TrayIconBuilder::with_id("studio_tray")
-                .menu(&menu)
-                .tooltip("PrismView")
-                .on_menu_event(move |app, event| match event.id.as_ref() {
-                    "open_studio" => open_or_focus_studio(app),
-                    "toggle_pause" => {
-                        let next_paused = st_menu
-                            .lock()
-                            .map(|st| !st.manual_paused)
-                            .unwrap_or(false);
-                        let _ = apply_manual_pause_inner(app, &st_menu, next_paused);
-                    }
-                    "toggle_autostart" => {
-                        let next = !is_autostart_enabled_inner();
-                        let has_widgets = st_menu
-                            .lock()
-                            .map(|st| !st.pinned_widgets.is_empty())
-                            .unwrap_or(false);
-                        if let Ok(enabled) = set_autostart_enabled_inner(next, has_widgets) {
-                            let _ = autostart_item.set_text(if enabled {
-                                "✓ Iniciar com o Windows"
-                            } else {
-                                "Iniciar com o Windows"
-                            });
-                        }
-                    }
-                    "unlock_widgets" => unlock_all_widgets_inner(app, &st_menu),
-                    "clear_wp" => {
-                        if let Err(err) = clear_wallpaper_inner(&st_menu) {
-                            eprintln!("[prismview-studio] limpar wallpaper: {err}");
-                        }
-                    }
-                    "quit_all" => {
-                        flush_dirty_widget_saves(&st_menu, true);
-                        if let Ok(mut st) = st_menu.lock() {
-                            st.allow_exit = true;
-                            st.shutting_down = true;
-                        }
-                        app.exit(0);
-                    }
-                    _ => {}
-                })
-                .on_tray_icon_event(|tray, event| {
-                    if let TrayIconEvent::Click {
-                        button: MouseButton::Left,
-                        button_state: MouseButtonState::Up,
-                        ..
-                    } = event
-                    {
-                        open_or_focus_studio(tray.app_handle());
-                    }
-                });
-
-            if let Some(icon) = app.default_window_icon().cloned() {
-                tray_builder = tray_builder.icon(icon);
-            }
-            let studio_tray = tray_builder.build(app)?;
-            // Inicia oculto até sincronizar com widgets/engine (evita flash de 2 ícones).
-            let _ = studio_tray.set_visible(false);
-
             // Enumerar monitores físicos iniciais e restaurar última sessão (compatível com schema legado e multi-monitor)
             let initial_monitors = desktop_host::enumerate_monitors();
             if let Ok(mut st) = state_for_setup.lock() {
@@ -793,7 +653,7 @@ pub fn run() {
                 st.monitors = initial_monitors.clone();
             }
 
-            let mut restored_any = false;
+            let mut legacy_widgets = Vec::new();
             // Sessão antiga (wallpaper WebView, sem cena nativa): migra aplicando no motor.
             let mut legacy_wallpaper: Option<Value> = None;
             if let Some(session) = load_persisted_session() {
@@ -822,13 +682,7 @@ pub fn run() {
                         st.active_wallpaper = Some(wp);
                     }
                 }
-                for wid in session.pinned_widget_ids {
-                    if let Some(w_proj) = load_project_from_disk(&wid) {
-                        if pin_widget_inner(app.handle(), &state_for_setup, w_proj, false).is_ok() {
-                            restored_any = true;
-                        }
-                    }
-                }
+                legacy_widgets = session.pinned_widget_ids;
                 if session.paused {
                     let _ = app.emit(
                         "prism://visibility-changed",
@@ -840,17 +694,42 @@ pub fn run() {
                 }
             }
 
+            let start_minimized = std::env::args().any(|a| a == "--minimized");
+            if let Ok(mut st) = state_for_setup.lock() {
+                st.legacy_widgets = legacy_widgets.clone();
+            }
+            // Migração: entrada antiga do Studio no login → motor nativo no login.
+            if run_value_present(STUDIO_RUN_VALUE) {
+                ensure_engine_login_autostart();
+                let _ = write_run_value(STUDIO_RUN_VALUE, None);
+            }
+            // Login antigo (`--minimized`): o Studio só existia pelos widgets; migra e sai.
+            if start_minimized {
+                if let Some(main_win) = app.get_webview_window("main") {
+                    let _ = main_win.hide();
+                }
+            }
+
             {
                 let engine = Arc::clone(app.state::<native_engine::SharedEngine>().inner());
                 let state_for_migration = Arc::clone(&state_for_setup);
                 let handle_for_migration = app.handle().clone();
                 std::thread::spawn(move || {
                     let migrating = legacy_wallpaper.is_some();
+                    if !legacy_widgets.is_empty() || native_engine::has_active_widgets() {
+                        let failed = restore_pinned(&engine, legacy_widgets);
+                        if let Ok(mut st) = state_for_migration.lock() {
+                            st.legacy_widgets = failed;
+                            save_session_from_state(&st);
+                        }
+                    }
                     let result = match legacy_wallpaper {
                         Some(project) => engine.apply_project(&project, true).map(|_| ()),
                         None => engine.ensure_running(),
                     };
-                    sync_studio_tray_visibility(&handle_for_migration, &state_for_migration);
+                    if start_minimized {
+                        handle_for_migration.exit(0);
+                    }
                     let Err(err) = result else { return };
                     eprintln!("[prismview-studio] motor nativo: {err}");
                     if !migrating {
@@ -867,36 +746,13 @@ pub fn run() {
                     let _ = handle_for_migration.emit("prism://legacy-migration-failed", notice);
                 });
             }
-            // Migração: entrada antiga do Studio no login → motor nativo no login.
-            if run_value_present(STUDIO_RUN_VALUE)
-                && !is_autostart_enabled_inner()
-                && !native_engine::autostart_opted_out()
-            {
-                let has_widgets = state_for_setup
-                    .lock()
-                    .map(|st| !st.pinned_widgets.is_empty())
-                    .unwrap_or(false);
-                let _ = set_autostart_enabled_inner(true, has_widgets);
-            }
-
-            let start_minimized = std::env::args().any(|a| a == "--minimized");
-            if start_minimized && restored_any {
-                if let Some(main_win) = app.get_webview_window("main") {
-                    let _ = main_win.hide();
-                }
-            }
-
             // Auto-recovery Win32 listener (WM_DISPLAYCHANGE + TaskbarCreated)
             let state_for_recovery = Arc::clone(&state_for_setup);
             desktop_host::spawn_desktop_recovery_listener(
                 Arc::clone(&stop_for_setup),
                 move |reason| {
                     if let Ok(mut st) = state_for_recovery.lock() {
-                        if reason == "end_session" {
-                            st.shutting_down = true;
-                        } else if reason == "end_session_cancelled" {
-                            st.shutting_down = st.allow_exit;
-                        } else {
+                        if reason != "end_session" && reason != "end_session_cancelled" {
                             st.pending_recovery_at = Some(Instant::now());
                             wake_background();
                         }
@@ -906,43 +762,6 @@ pub fn run() {
 
             spawn_background_monitors(app.handle().clone(), state_for_setup, stop_for_setup);
             Ok(())
-        })
-        .on_window_event(move |window, event| {
-            let label = window.label().to_string();
-            if let WindowEvent::Destroyed = event {
-                if let Ok(mut st) = state_for_events.lock() {
-                    st.ready_windows.remove(&label);
-                    if st.shutting_down {
-                        // Logoff/saída: a janela morre mas o widget continua fixado na sessão.
-                        st.widget_labels.remove(&label);
-                    } else if let Some(wid) = st.widget_labels.remove(&label) {
-                        st.dirty_widget_saves.remove(&wid);
-                        st.pinned_widgets.remove(&wid);
-                        refresh_parallax_targets(&mut st);
-                    }
-                }
-                return;
-            }
-            if label.starts_with("widget-") {
-                if let WindowEvent::Moved(pos) = event {
-                    // Store physical virtual-desktop coordinates directly (matching PhysicalPosition & monitor_id_for_point)
-                    // so mixed-DPI multi-monitor setups never drift on restart.
-                    if let Ok(mut st) = state_for_events.lock() {
-                        if let Some(wid) = st.widget_labels.get(&label).cloned() {
-                            if let Some(proj) = st.pinned_widgets.get_mut(&wid) {
-                                if let Some(w_obj) =
-                                    proj.get_mut("widget").and_then(|v| v.as_object_mut())
-                                {
-                                    w_obj.insert("posX".to_string(), Value::from(pos.x));
-                                    w_obj.insert("posY".to_string(), Value::from(pos.y));
-                                }
-                                st.dirty_widget_saves.insert(wid, Instant::now());
-                                wake_background();
-                            }
-                        }
-                    }
-                }
-            }
         })
         .invoke_handler(tauri::generate_handler![
             intro_gate::get_session_marker,
@@ -957,7 +776,7 @@ pub fn run() {
             widgets::pin_standalone_widget,
             widgets::unpin_standalone_widget,
             widgets::set_widget_locked,
-            widgets::widget_window_ready,
+            widgets::add_widget_copy,
             tray::set_engine_paused,
             tray::get_engine_tray_enabled,
             tray::set_engine_tray_visible,
@@ -988,26 +807,12 @@ pub fn run() {
         .expect("Erro ao construir PrismView");
 
     app.run(move |_handle, event| {
-        if let RunEvent::ExitRequested { api, .. } = event {
-            flush_dirty_widget_saves(&state_for_run, true);
-            let (should_stay_resident, gsmtc_opt) = state_for_run
-                .lock()
-                .map(|mut st| {
-                    let stay = !st.allow_exit && !st.pinned_widgets.is_empty();
-                    if !stay {
-                        st.shutting_down = true;
-                    }
-                    (stay, st.gsmtc.clone())
-                })
-                .unwrap_or((false, None));
-            if should_stay_resident {
-                api.prevent_exit();
-            } else {
-                stop_for_run.store(true, Ordering::Relaxed);
-                wake_background();
-                if let Some(g) = gsmtc_opt {
-                    g.wake();
-                }
+        if let RunEvent::ExitRequested { .. } = event {
+            let gsmtc_opt = state_for_run.lock().ok().and_then(|st| st.gsmtc.clone());
+            stop_for_run.store(true, Ordering::Relaxed);
+            wake_background();
+            if let Some(g) = gsmtc_opt {
+                g.wake();
             }
         }
     });
@@ -1042,12 +847,6 @@ mod tests {
         assert!(safe_relative_subpath("C:\\Windows\\System32\\cmd.exe").is_none());
         assert!(safe_relative_subpath("/etc/passwd").is_none());
         assert!(safe_relative_subpath("project.json").is_none());
-    }
-
-    #[test]
-    fn percent_encode_query_escapes_special_chars() {
-        assert_eq!(percent_encode_query("DISPLAY1"), "DISPLAY1");
-        assert_eq!(percent_encode_query("w#1&a=b?c%20"), "w%231%26a%3Db%3Fc%2520");
     }
 
     #[test]
@@ -1099,10 +898,6 @@ mod tests {
         assert!(out.contains("uuid-obj-5"));
         assert!(out.contains("uuid-tex-6"));
         assert_eq!(out.len(), 6);
-        let (has_cursor, has_audio, has_kbd) = project_reactive_flags(&proj);
-        assert!(has_cursor);
-        assert!(!has_audio);
-        assert!(!has_kbd);
     }
 
     #[test]

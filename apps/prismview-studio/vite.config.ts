@@ -46,11 +46,10 @@ export default defineConfig({
     rollupOptions: {
       input: {
         main: resolve(__dirname, "index.html"),
-        desktop: resolve(__dirname, "desktop.html"),
       },
       output: {
         manualChunks(id) {
-          // Studio-only Sala 3D gizmos: never downloaded/parsed by Desktop wallpaper windows
+          // Studio-only Sala 3D gizmos: never downloaded by the Hub
           if (id.includes("node_modules/three/examples/jsm/controls")) {
             return "three-editor";
           }

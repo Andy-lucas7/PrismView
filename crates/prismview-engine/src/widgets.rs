@@ -15,7 +15,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use prism_core::fx::EvalContext;
-use prism_core::schema::{ActiveWidgetsFile, NativeWidgetSpec, PrismScene, TouchAction, TouchActionType};
+use prism_core::schema::{ActiveWidgetsFile, EngineIssue, NativeWidgetSpec, PrismScene, TouchAction, TouchActionType};
 
 use crate::engine_core::assets::{AssetLoader, LoadEvent};
 use crate::engine_core::compositor::Canvas;
@@ -24,7 +24,8 @@ use crate::engine_core::interaction::DesktopAction;
 use crate::engine_core::scene2d::SceneRenderer;
 use crate::engine_core::scene3d::{Scene3dConfig, Scene3dOptions, Scene3dRenderer, Scene3dShared};
 use crate::engine_core::signals::{SignalKind, SignalSnapshot};
-use crate::platform::windows::{resolve_font_files, Win32DesktopHost, WidgetWindow, WidgetWindowConfig};
+use crate::platform::windows::{resolve_font_files, LoopProxy, Win32DesktopHost, WidgetWindow, WidgetWindowConfig};
+use crate::video_set::VideoSet;
 
 /// Arquivo de estado dos widgets (dentro de `native/`).
 pub const ACTIVE_WIDGETS_FILE: &str = "active_widgets.json";
@@ -191,6 +192,7 @@ pub struct Scene3dDeps<'a> {
 /// (o presenter espera a última cópia na GPU) → janela.
 pub struct WidgetRuntime {
     scene3d: Option<Scene3dRenderer>,
+    videos: VideoSet,
     canvas: Canvas,
     renderer: SceneRenderer,
     surface: WindowSurface,
@@ -246,6 +248,7 @@ impl WidgetRuntime {
         let canvas_key = format!("widget:{}", spec.id);
         let mut this = Self {
             scene3d: None,
+            videos: VideoSet::default(),
             canvas,
             renderer,
             surface,
@@ -271,6 +274,28 @@ impl WidgetRuntime {
         let out = f(&mut self.renderer, ctx);
         std::mem::swap(&mut ctx.globals, &mut self.globals);
         out
+    }
+
+    /// (Re)abre os decoders dos vídeos da cena do widget (altura automática = a do widget).
+    pub fn refresh_videos(&mut self, gpu: &GpuContext, proxy: Option<LoopProxy>, issues: &mut Vec<EngineIssue>) {
+        let height = Some(self.spec.height);
+        if self.videos.refresh(&mut self.renderer, gpu, proxy, height, issues) {
+            self.dirty = true;
+        }
+    }
+
+    /// Avança os vídeos; oculto ou governador parado = decoders pausados.
+    pub fn step_videos(
+        &mut self,
+        gpu: &GpuContext,
+        now: Instant,
+        animate: bool,
+        min_interval: Duration,
+        issues: &mut Vec<EngineIssue>,
+    ) -> Option<Instant> {
+        let (dirty, at) = self.videos.step(Some(&mut self.renderer), gpu, !animate, now, min_interval, issues);
+        self.dirty |= dirty;
+        at
     }
 
     pub fn window_id(&self) -> crate::platform::NativeWindowId {
@@ -548,6 +573,8 @@ impl WidgetRuntime {
     pub fn render(&mut self, gpu: &GpuContext, ctx: &mut EvalContext) -> FrameStatus {
         let (w, h) = self.surface.size();
         let ui_scale = self.scene.ui_scale(w as f32, h as f32).unwrap_or(1.0);
+        // Efeitos Espectro: cursor/clique relativos à posição do widget na tela.
+        self.renderer.set_output_origin(&self.canvas_key, (self.spec.x, self.spec.y));
         std::mem::swap(&mut ctx.globals, &mut self.globals);
         let status = self.renderer.render(
             gpu,

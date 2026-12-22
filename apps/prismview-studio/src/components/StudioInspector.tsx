@@ -675,7 +675,7 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
               <InspectorSlider
                 label="Largura"
                 value={project.widget.width}
-                min={160}
+                min={48}
                 max={1400}
                 step={8}
                 unit="px"
@@ -690,7 +690,7 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
               <InspectorSlider
                 label="Altura"
                 value={project.widget.height}
-                min={100}
+                min={48}
                 max={1000}
                 step={8}
                 unit="px"

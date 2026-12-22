@@ -61,15 +61,15 @@ use crate::engine_core::signals::{MediaText, SignalBus, SignalKind, SignalReader
 use crate::platform::windows::{
     acquire_single_instance, compositor_refresh_period, log_file, open_studio, parse_tray_enabled, resolve_font_files,
     run as run_loop, set_windows_desktop_wallpaper, trim_working_set, wallpaper_presenter,
-    ControlFlow, HostConfig, LoopHandler, LoopProxy, MfVideoDecoder, SensorsConfig, TrayAction,
-    VideoOutputOptions,
+    widget_dragging, ControlFlow, HostConfig, LoopHandler, LoopProxy, SensorsConfig, TrayAction, WidgetAction,
     Win32DesktopHost, Win32SystemSensors,
 };
 use crate::platform::{
-    DesktopEvent, DesktopHost, DesktopVisibility, HardwareVideoDecoder, NativeWindowId,
+    DesktopEvent, DesktopHost, DesktopVisibility, NativeWindowId,
     SystemSensors,
 };
 use crate::ipc_server::{self, IpcEnvelope};
+use crate::video_set::VideoSet;
 use crate::widgets::{
     apply_touch_action, combined_demand, load_active_widgets, local_point, monitor_for, parse_formula_number,
     save_active_widgets, widget_scene_path, Bounds, Scene3dDeps, WidgetRuntime, WIDGET_SCENES_DIR,
@@ -107,27 +107,9 @@ const WIDGET_MIN_FRAME: Duration = Duration::from_micros(8_333);
 const FRAME_RIDE_SLACK: Duration = Duration::from_millis(4);
 
 /// Reaberturas de um vídeo com erro (1 s, 5 s, 30 s; depois desiste até a próxima cena).
-const VIDEO_RETRY_DELAYS: [Duration; 3] = [
-    Duration::from_secs(1),
-    Duration::from_secs(5),
-    Duration::from_secs(30),
-];
-
-/// Decoder de um arquivo de vídeo da cena.
-struct VideoSlot {
-    path: PathBuf,
-    /// Resolução/FPS pedidos ao decoder (mudou = reabre).
-    options: VideoOutputOptions,
-    decoder: MfVideoDecoder,
-    paused: bool,
-    /// Erro atual já registrado (log + status): não repetir a cada iteração.
-    error_reported: bool,
-    retries: usize,
-    retry_at: Option<Instant>,
-}
 
 /// Registra um problema da cena (log + `EngineStatus.errors`, sem duplicar, até o teto).
-fn push_issue(issues: &mut Vec<EngineIssue>, layer_id: Option<&str>, message: String) {
+pub(crate) fn push_issue(issues: &mut Vec<EngineIssue>, layer_id: Option<&str>, message: String) {
     eprintln!("[prismview-engine] {message}");
     if issues.len() < ENGINE_ISSUES_MAX && !issues.iter().any(|i| i.message == message) {
         issues.push(EngineIssue {
@@ -192,7 +174,7 @@ struct NativeApp {
     /// Próximo quadro 3D permitido (teto da cena × governador).
     scene3d_next_at: Option<Instant>,
     /// Vídeos da cena (fundo + camadas).
-    videos: Vec<VideoSlot>,
+    videos: VideoSet,
     /// Texto de mídia (scratch reaproveitado) e versões já aplicadas ao `ctx`.
     media_text: MediaText,
     media_version_seen: u64,
@@ -349,7 +331,7 @@ impl NativeApp {
             scene3d_bound_gen: SCENE3D_UNBOUND,
             scene3d_last_update: None,
             scene3d_next_at: None,
-            videos: Vec::new(),
+            videos: VideoSet::default(),
             media_text: MediaText::default(),
             media_version_seen: u64::MAX,
             ram_total_gb: SystemTelemetry::sample_live().ram_total_gb,
@@ -951,6 +933,9 @@ impl NativeApp {
             }
         };
         self.refresh_widget_scene3d(index);
+        if let (Some(gpu), Some(w)) = (self.gpu.as_ref(), self.widgets.get_mut(index)) {
+            w.refresh_videos(gpu, self.proxy, &mut self.issues);
+        }
         self.refresh_widget_monitors(host);
         self.formulas_sec = i64::MIN;
         self.needs_mem_trim = true;
@@ -985,6 +970,46 @@ impl NativeApp {
     fn layer_has_scene3d(layer: &prism_core::schema::LayerNode) -> bool {
         (layer.kind == prism_core::schema::LayerKind::Scene3d && layer.scene3d.is_some())
             || layer.children.iter().any(Self::layer_has_scene3d)
+    }
+
+    /// Cópia pelo menu do widget: mesma cena (arquivo próprio), deslocada.
+    fn duplicate_widget(&mut self, host: &Win32DesktopHost, index: usize) {
+        let Some(dir) = Self::state_dir() else {
+            return;
+        };
+        let source = &self.widgets[index];
+        let mut spec = source.spec.clone();
+        let base = spec.id.split(".copy").next().unwrap_or(&spec.id).to_string();
+        let Some(id) = (2u32..100)
+            .map(|n| format!("{base}.copy{n}"))
+            .find(|id| self.widgets.iter().all(|w| w.spec.id != *id))
+        else {
+            return;
+        };
+        let scene = source.scene().clone();
+        let path = widget_scene_path(&dir, &id);
+        let written = serde_json::to_vec(&scene)
+            .map_err(std::io::Error::other)
+            .and_then(|json| std::fs::write(&path, json));
+        if let Err(err) = written {
+            eprintln!("[prismview-engine] copiar widget: {err}");
+            return;
+        }
+        spec.id = id;
+        spec.scene_path = path.to_string_lossy().into_owned();
+        spec.x += 32;
+        spec.y += 32;
+        if let Err(err) = self.upsert_widget(host, spec, scene) {
+            eprintln!("[prismview-engine] copiar widget: {err}");
+        }
+    }
+
+    /// Menu da bandeja: devolve o mouse a todos os widgets (inclusive os que o atravessam).
+    fn unlock_all_widgets(&mut self) {
+        for w in &mut self.widgets {
+            w.set_flags(w.spec.always_on_top, false, false);
+        }
+        self.persist_widgets();
     }
 
     fn remove_widget(&mut self, id: &str) -> bool {
@@ -1285,155 +1310,29 @@ impl NativeApp {
 
     // ── Vídeo ──
 
-    /// (Re)abre um decoder por vídeo da cena atual. Raro (troca de cena / device novo): aloca.
+    /// (Re)abre os decoders da cena atual do wallpaper.
     fn refresh_videos(&mut self) {
-        let wanted = self
-            .renderer
-            .as_ref()
-            .map(SceneRenderer::video_sources)
-            .unwrap_or_default();
-        // Automático: vídeo maior que o monitor mais alto é decodificado na altura dele.
-        let auto_max_height = self.max_monitor_height;
-        let wanted: Vec<(PathBuf, VideoOutputOptions)> = wanted
-            .into_iter()
-            .map(|(path, _background, playback)| {
-                let options = VideoOutputOptions {
-                    fps_limit: playback.fps_limit,
-                    height: playback.height,
-                    auto_max_height,
-                };
-                (path, options)
-            })
-            .collect();
-        let same = wanted.len() == self.videos.len()
-            && wanted
-                .iter()
-                .all(|(p, o)| self.videos.iter().any(|v| v.path == *p && v.options == *o));
-        if same {
-            return;
-        }
-        self.close_videos();
-        let Some(gpu) = self.gpu.as_ref() else {
+        let (Some(renderer), Some(gpu)) = (self.renderer.as_mut(), self.gpu.as_ref()) else {
             return;
         };
-        for (path, options) in wanted {
-            if !path.is_file() {
-                push_issue(&mut self.issues, None, format!("Vídeo não encontrado: {}", path.display()));
-                continue;
-            }
-            let mut decoder = MfVideoDecoder::new();
-            if let Err(err) = decoder.bind_gpu(gpu.device()) {
-                eprintln!("[prismview-engine] vídeo (gpu): {err}");
-                continue;
-            }
-            decoder.set_looping(true);
-            decoder.set_output_options(options);
-            if let Some(proxy) = self.proxy {
-                decoder.set_waker(Arc::new(move || {
-                    proxy.wake();
-                }));
-            }
-            // Não bloqueia o loop (vídeo 4K/HEVC pode levar segundos no MF): o anel é importado
-            // no `advance()` quando o worker responder.
-            match decoder.open_async(&path) {
-                Ok(()) => self.videos.push(VideoSlot {
-                    path,
-                    options,
-                    decoder,
-                    paused: false,
-                    error_reported: false,
-                    retries: 0,
-                    retry_at: None,
-                }),
-                Err(err) => push_issue(
-                    &mut self.issues,
-                    None,
-                    format!("Vídeo não abriu: {} ({err})", path.display()),
-                ),
-            }
+        // Automático: vídeo maior que o monitor mais alto é decodificado na altura dele.
+        if self.videos.refresh(renderer, gpu, self.proxy, self.max_monitor_height, &mut self.issues) {
+            self.dirty = true;
         }
-        self.dirty = true;
     }
 
     fn close_videos(&mut self) {
-        for slot in &mut self.videos {
-            slot.decoder.close();
-        }
-        self.videos.clear();
-        if let Some(renderer) = self.renderer.as_mut() {
-            renderer.clear_videos();
-        }
+        self.videos.close(self.renderer.as_mut());
     }
 
-    /// Avança os decoders e registra frames novos no compositor. Pausado/congelado = decoders
-    /// pausados (sem decodificar). Devolve quando acordar para o próximo frame.
+    /// Avança os vídeos do wallpaper (pausados quando o governador não deixa animar).
     fn step_videos(&mut self, now: Instant) -> Option<Instant> {
-        if self.videos.is_empty() {
-            return None;
-        }
-        let paused = !self.governor.animations_allowed();
         let gpu = self.gpu.as_ref()?;
-        let mut next: Option<Duration> = None;
-        for slot in &mut self.videos {
-            if slot.paused != paused {
-                slot.decoder.set_paused(paused);
-                slot.paused = paused;
-            }
-            if paused {
-                continue;
-            }
-            // Reabertura agendada após erro (backoff).
-            if let Some(at) = slot.retry_at {
-                if now < at {
-                    let wait = at - now;
-                    next = Some(next.map_or(wait, |n| n.min(wait)));
-                    continue;
-                }
-                slot.retry_at = None;
-                slot.error_reported = false;
-                if let Err(err) = slot.decoder.open_async(&slot.path) {
-                    push_issue(
-                        &mut self.issues,
-                        None,
-                        format!("Vídeo não reabriu: {} ({err})", slot.path.display()),
-                    );
-                    slot.error_reported = true;
-                    continue;
-                }
-            }
-            // Erro: 1 registro por ocorrência (sem log/alocação por quadro) e reabertura agendada.
-            if slot.decoder.has_error() {
-                if !slot.error_reported {
-                    slot.error_reported = true;
-                    let err = slot.decoder.last_error().unwrap_or_default();
-                    push_issue(
-                        &mut self.issues,
-                        None,
-                        format!("Erro no vídeo {}: {err}", slot.path.display()),
-                    );
-                    if let Some(delay) = VIDEO_RETRY_DELAYS.get(slot.retries) {
-                        slot.retries += 1;
-                        slot.retry_at = Some(now + *delay);
-                        next = Some(next.map_or(*delay, |n| n.min(*delay)));
-                    }
-                }
-                continue;
-            }
-            let advanced = slot.decoder.advance();
-            if advanced {
-                if let (Some(renderer), Some(frame)) =
-                    (self.renderer.as_mut(), slot.decoder.current_gpu_frame())
-                {
-                    if renderer.set_video_frame(gpu, &slot.path, &frame) {
-                        self.dirty = true;
-                    }
-                }
-            }
-            if let Some(d) = slot.decoder.time_until_next_frame() {
-                next = Some(next.map_or(d, |n| n.min(d)));
-            }
-        }
-        next.map(|d| now + d.max(Duration::from_millis(1)).max(self.governor.frame_interval()))
+        let paused = !self.governor.animations_allowed();
+        let interval = self.governor.frame_interval();
+        let (dirty, at) = self.videos.step(self.renderer.as_mut(), gpu, paused, now, interval, &mut self.issues);
+        self.dirty |= dirty;
+        at
     }
 
     // ── Contexto FX (mídia, telemetria) ──
@@ -2105,7 +2004,7 @@ impl LoopHandler for NativeApp {
     }
 
     fn tray_menu_requested(&mut self, host: &mut Win32DesktopHost) {
-        let Some(action) = host.show_tray_menu(self.paused) else {
+        let Some(action) = host.show_tray_menu(self.paused, !self.widgets.is_empty()) else {
             return;
         };
         match action {
@@ -2126,6 +2025,7 @@ impl LoopHandler for NativeApp {
                 // Widgets nativos continuam; sem eles o motor encerra (`exit_if_idle`).
                 self.clear_wallpaper(host);
             }
+            TrayAction::UnlockWidgets => self.unlock_all_widgets(),
             TrayAction::QuitEngine => {
                 self.exit = true;
             }
@@ -2138,9 +2038,12 @@ impl LoopHandler for NativeApp {
             changed |= w.sync_bounds_from_window();
         }
         if changed {
+            self.governor.invalidate_frozen();
+        }
+        // Persiste só ao soltar (durante o redimensionamento a superfície já acompanha).
+        if !widget_dragging() {
             self.refresh_widget_monitors(host);
             self.persist_widgets();
-            self.governor.invalidate_frozen();
         }
     }
 
@@ -2149,6 +2052,39 @@ impl LoopHandler for NativeApp {
             self.widget_tap(index, [point.0 as f32, point.1 as f32]);
             self.governor.invalidate_frozen();
         }
+    }
+
+    fn widget_menu_requested(&mut self, host: &mut Win32DesktopHost, window: NativeWindowId) {
+        let Some(index) = self.widgets.iter().position(|w| w.window_id() == window) else {
+            return;
+        };
+        let spec = self.widgets[index].spec.clone();
+        let Some(action) = host.show_widget_menu(spec.locked, spec.always_on_top, spec.click_through) else {
+            return;
+        };
+        // O menu bloqueia o loop da própria thread: o widget pode ter sido trocado por IPC.
+        let Some(index) = self.widgets.iter().position(|w| w.spec.id == spec.id) else {
+            return;
+        };
+        let w = &mut self.widgets[index];
+        match action {
+            WidgetAction::ToggleLock => w.set_flags(spec.always_on_top, !spec.locked, spec.click_through),
+            WidgetAction::ToggleTop => w.set_flags(!spec.always_on_top, spec.locked, spec.click_through),
+            WidgetAction::ToggleClickThrough => w.set_flags(spec.always_on_top, spec.locked, !spec.click_through),
+            WidgetAction::Duplicate => self.duplicate_widget(host, index),
+            WidgetAction::OpenStudio => {
+                if let Err(err) = open_studio() {
+                    eprintln!("[prismview-engine] widget (abrir studio): {err}");
+                }
+                return;
+            }
+            WidgetAction::Remove => {
+                self.remove_widget(&spec.id);
+            }
+        }
+        self.persist_widgets();
+        self.governor.invalidate_frozen();
+        self.exit_if_idle();
     }
 
     fn about_to_wait(&mut self, host: &mut Win32DesktopHost) -> ControlFlow {
@@ -2240,7 +2176,9 @@ impl LoopHandler for NativeApp {
         if let Some(gpu) = self.gpu.as_ref() {
             for w in &mut self.widgets {
                 let visible = Self::widget_visible(host, w);
-                if let Some(at) = w.step_scene3d(gpu, now, animate && visible, widget_interval) {
+                let video_at = w.step_videos(gpu, now, animate && visible, widget_interval, &mut self.issues);
+                let scene_at = w.step_scene3d(gpu, now, animate && visible, widget_interval);
+                for at in [video_at, scene_at].into_iter().flatten() {
                     widget3d_at = Some(widget3d_at.map_or(at, |cur: Instant| cur.min(at)));
                 }
             }

@@ -179,7 +179,7 @@ pub fn spawn_named_pipe_server(
     wake: impl Fn() + Send + Sync + 'static,
     tx: Sender<IpcEnvelope>,
 ) -> Result<(), String> {
-    let name = to_wide(IPC_PIPE_NAME);
+    let name = to_wide(&format!("{IPC_PIPE_NAME}{}", crate::platform::windows::instance_suffix()));
     let security = PipeSecurity::current_user()?;
     let first = create_instance(&name, &security, true)
         .map_err(|e| format!("pipe já em uso por outro processo ou negado ({e})"))?;

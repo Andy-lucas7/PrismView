@@ -27,7 +27,6 @@ const ACTIVE_SCENE_FILE: &str = "active_scene.json";
 /// Widgets nativos persistidos pelo motor (mesmo formato de `prism-core::ActiveWidgetsFile`).
 const ACTIVE_WIDGETS_FILE: &str = "active_widgets.json";
 /// Cenas dos widgets nativos (`native/widgets/<id>.json`).
-#[allow(dead_code)] // API de widgets nativos (Entrega 3) aguardando ligação em `widgets.rs`
 const WIDGET_SCENES_DIR: &str = "widgets";
 /// Preferência de energia lida pelo motor ao iniciar (mesmo arquivo que ele grava no IPC).
 const POWER_PREFERENCE_FILE: &str = "power_preference.txt";
@@ -60,16 +59,15 @@ pub struct NativeEngine {
     /// Export `.prism` em background coalescido (último projeto vence, sem travar "Aplicar").
     pending_export: Mutex<Option<Value>>,
     export_worker_active: AtomicBool,
-    /// Última posição (física) que o Studio mandou por widget: decide se o arrasto feito no
-    /// desktop (estado do motor) ou a edição no Studio vence no próximo `UPSERT_WIDGET`.
-    #[allow(dead_code)]
-    widget_sent_pos: Mutex<HashMap<String, (i32, i32)>>,
+    /// Último lugar pedido pelo **projeto** para cada widget: decide, campo a campo, se vale a
+    /// edição no Studio ou o que o usuário fez no desktop (arrasto, tamanho, menu do widget).
+    widget_sent: Mutex<HashMap<String, WidgetPlacement>>,
 }
 
-/// Posição/tamanho (px físicos) e flags de um widget nativo.
-#[allow(dead_code)]
+/// Lugar e opções de um widget. No projeto: `x/y` físicos e `width/height` lógicos; no motor,
+/// tudo físico.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct NativeWidgetPlacement {
+pub struct WidgetPlacement {
     pub x: i32,
     pub y: i32,
     pub width: u32,
@@ -77,6 +75,76 @@ pub struct NativeWidgetPlacement {
     pub always_on_top: bool,
     pub locked: bool,
     pub click_through: bool,
+}
+
+/// Menor/maior lado lógico de um widget fixado.
+pub const WIDGET_MIN_SIDE: f64 = 48.0;
+pub const WIDGET_MAX_SIDE: f64 = 2000.0;
+
+impl WidgetPlacement {
+    pub fn from_project(project: &Value) -> Self {
+        let num = |key: &str, default: f64| {
+            project.pointer(&format!("/widget/{key}")).and_then(Value::as_f64).unwrap_or(default)
+        };
+        let flag = |key: &str| {
+            project.pointer(&format!("/widget/{key}")).and_then(Value::as_bool).unwrap_or(false)
+        };
+        Self {
+            x: num("posX", 120.0).round() as i32,
+            y: num("posY", 120.0).round() as i32,
+            width: num("width", 460.0).clamp(WIDGET_MIN_SIDE, WIDGET_MAX_SIDE).round() as u32,
+            height: num("height", 240.0).clamp(WIDGET_MIN_SIDE, WIDGET_MAX_SIDE).round() as u32,
+            always_on_top: flag("alwaysOnTop"),
+            locked: flag("locked"),
+            click_through: flag("clickThrough"),
+        }
+    }
+
+    fn from_engine(v: &Value) -> Option<Self> {
+        let int = |key: &str| v.get(key).and_then(Value::as_i64);
+        let flag = |key: &str| v.get(key).and_then(Value::as_bool).unwrap_or(false);
+        Some(Self {
+            x: int("x")? as i32,
+            y: int("y")? as i32,
+            width: int("width")? as u32,
+            height: int("height")? as u32,
+            always_on_top: flag("always_on_top"),
+            locked: flag("locked"),
+            click_through: flag("click_through"),
+        })
+    }
+}
+
+/// Junta o que o projeto pede com o que está no desktop. Um campo do projeto só vence se mudou
+/// desde o último envio (ou se o widget ainda não existe). `scale` = DPI do monitor de destino.
+pub fn merge_placement(
+    project: &WidgetPlacement,
+    sent: Option<&WidgetPlacement>,
+    current: Option<&WidgetPlacement>,
+    scale: f64,
+) -> WidgetPlacement {
+    let physical = |v: u32| (f64::from(v) * scale.max(0.5)).round() as u32;
+    let Some(current) = current else {
+        return WidgetPlacement { width: physical(project.width), height: physical(project.height), ..*project };
+    };
+    let changed = |f: fn(&WidgetPlacement) -> (i64, i64)| sent.is_some_and(|s| f(s) != f(project));
+    let mut out = *current;
+    if changed(|p| (p.x.into(), p.y.into())) {
+        (out.x, out.y) = (project.x, project.y);
+    }
+    if changed(|p| (p.width.into(), p.height.into())) {
+        (out.width, out.height) = (physical(project.width), physical(project.height));
+    }
+    if changed(|p| (p.always_on_top.into(), 0)) {
+        out.always_on_top = project.always_on_top;
+    }
+    if changed(|p| (p.locked.into(), 0)) {
+        out.locked = project.locked;
+    }
+    if changed(|p| (p.click_through.into(), 0)) {
+        out.click_through = project.click_through;
+    }
+    out
 }
 
 pub type SharedEngine = Arc<NativeEngine>;
@@ -231,18 +299,21 @@ pub fn has_active_scene() -> bool {
     state_dir().map(|d| d.join(ACTIVE_SCENE_FILE).is_file()).unwrap_or(false)
 }
 
-/// Há widgets nativos persistidos (o motor os recria no login, mesmo sem wallpaper).
-pub fn has_active_widgets() -> bool {
+/// Widgets fixados, como o motor os persistiu (posição após arrasto incluída).
+pub fn persisted_widgets() -> Vec<Value> {
     state_dir()
         .ok()
         .and_then(|d| fs::read_to_string(d.join(ACTIVE_WIDGETS_FILE)).ok())
         .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
-        .and_then(|v| v.get("widgets").and_then(Value::as_array).map(|a| !a.is_empty()))
-        .unwrap_or(false)
+        .and_then(|v| v.get("widgets").and_then(Value::as_array).cloned())
+        .unwrap_or_default()
+}
+
+pub fn has_active_widgets() -> bool {
+    !persisted_widgets().is_empty()
 }
 
 /// Mesmo critério do motor (`NativeWidgetSpec::is_valid_id`): vira nome de arquivo/janela.
-#[allow(dead_code)]
 pub fn is_valid_widget_id(id: &str) -> bool {
     !id.trim().is_empty()
         && id.len() <= 128
@@ -251,25 +322,7 @@ pub fn is_valid_widget_id(id: &str) -> bool {
         && id != ".."
 }
 
-/// Widget pode rodar nativo? Vídeo em widget ainda não tem decoder no motor por widget:
-/// esses continuam no WebView (fallback explícito, sem quebrar projetos existentes).
-#[allow(dead_code)]
-pub fn widget_native_eligible(project: &Value) -> Result<(), String> {
-    fn has_video(layers: &[Value]) -> bool {
-        layers.iter().any(|l| {
-            l.get("kind").and_then(Value::as_str) == Some("VIDEO")
-                || l.get("children").and_then(Value::as_array).is_some_and(|c| has_video(c))
-        })
-    }
-    let layers = project.get("layers").and_then(Value::as_array).map(Vec::as_slice).unwrap_or(&[]);
-    if has_video(layers) {
-        return Err("native_widget_unsupported: VIDEO".into());
-    }
-    Ok(())
-}
-
 /// Tira `id` do `active_widgets.json` (motor fora do ar) e apaga a cena dele.
-#[allow(dead_code)]
 fn remove_persisted_widget(id: &str) -> Result<(), String> {
     let dir = state_dir()?;
     let path = dir.join(ACTIVE_WIDGETS_FILE);
@@ -311,11 +364,6 @@ pub fn clear_desktop() -> Result<(), String> {
 /// Pausa ou retoma o motor nativo se estiver rodando (tentativa instantânea, sem bloquear).
 pub fn set_paused(paused: bool) {
     let _ = pipe_try_once(&json!({ "cmd": "SET_PAUSED", "paused": paused }));
-}
-
-/// Checagem instantânea (< 1ms) se o motor nativo está respondendo no pipe.
-pub fn is_running_fast() -> bool {
-    pipe_try_once(&json!({ "cmd": "PING" })).is_ok()
 }
 
 /// Lê a preferência persistida de ícone da engine na bandeja (padrão: `true`).
@@ -455,20 +503,26 @@ impl NativeEngine {
         Ok(warnings)
     }
 
-    /// Entrega 3 — widget nativo (janela DirectComposition no motor, sem WebView2). Converte e
-    /// materializa a cena (mesmo pipeline do wallpaper, cache próprio por widget), grava
-    /// `native/widgets/<id>.json` e manda `UPSERT_WIDGET`. Devolve a posição efetiva (física):
-    /// se o usuário arrastou o widget no desktop, a posição do motor vence a do projeto, a menos
-    /// que o Studio tenha mudado `posX/posY` desde o último envio.
-    #[allow(dead_code)]
-    pub fn upsert_widget(&self, project: &Value, placement: &NativeWidgetPlacement) -> Result<(i32, i32), String> {
-        let id = project
-            .get("id")
-            .and_then(Value::as_str)
-            .filter(|id| is_valid_widget_id(id))
-            .ok_or("widget_id_invalido")?
-            .to_string();
-        widget_native_eligible(project)?;
+    /// Memoriza o que o projeto já pede para um widget que está no ar (início do Studio), para a
+    /// próxima edição ser detectada.
+    pub fn remember_widget(&self, id: &str, project: &Value) {
+        if let Ok(mut m) = self.widget_sent.lock() {
+            m.insert(id.to_string(), WidgetPlacement::from_project(project));
+        }
+    }
+
+    /// Cria/atualiza o widget `id` (janela DirectComposition no motor): converte e materializa a
+    /// cena, grava `native/widgets/<id>.json` e manda `UPSERT_WIDGET`. `scale_at` devolve o DPI
+    /// do monitor em um ponto físico.
+    pub fn upsert_widget(
+        &self,
+        id: &str,
+        project: &Value,
+        scale_at: impl Fn(i32, i32) -> f64,
+    ) -> Result<(), String> {
+        if !is_valid_widget_id(id) {
+            return Err("widget_id_invalido".into());
+        }
         let _guard = self
             .apply_lock
             .lock()
@@ -476,7 +530,7 @@ impl NativeEngine {
         let mut scene = crate::native_scene::project_to_scene(project)?;
         let state = state_dir()?;
         let data_root = state.parent().map(Path::to_path_buf).unwrap_or_else(|| state.clone());
-        let cache = state.join("assets").join("widgets").join(&id);
+        let cache = state.join("assets").join("widgets").join(id);
         for warning in crate::native_scene::materialize_assets(&mut scene, &data_root, &cache) {
             eprintln!("[native_engine] widget {id}: {warning}");
         }
@@ -488,41 +542,32 @@ impl NativeEngine {
             .map_err(|e| format!("native_widget_write: {e}"))?;
 
         self.ensure_started()?;
-        let (mut x, mut y) = (placement.x, placement.y);
-        let studio_moved = self
-            .widget_sent_pos
-            .lock()
-            .ok()
-            .and_then(|m| m.get(&id).copied())
-            .map_or(false, |prev| prev != (x, y));
-        if !studio_moved {
-            if let Some(current) = self.list_widgets().into_iter().find(|w| w.get("id").and_then(Value::as_str) == Some(id.as_str())) {
-                x = current.get("x").and_then(Value::as_i64).map_or(x, |v| v as i32);
-                y = current.get("y").and_then(Value::as_i64).map_or(y, |v| v as i32);
-            }
-        }
+        let wanted = WidgetPlacement::from_project(project);
+        let current = persisted_widgets()
+            .iter()
+            .find(|w| w.get("id").and_then(Value::as_str) == Some(id))
+            .and_then(WidgetPlacement::from_engine);
+        let sent = self.widget_sent.lock().ok().and_then(|m| m.get(id).copied());
+        let place = merge_placement(&wanted, sent.as_ref(), current.as_ref(), scale_at(wanted.x, wanted.y));
         pipe_request(&json!({
             "cmd": "UPSERT_WIDGET",
             "id": id,
             "scene_path": final_path.to_string_lossy(),
-            "x": x,
-            "y": y,
-            "width": placement.width.max(16),
-            "height": placement.height.max(16),
-            "always_on_top": placement.always_on_top,
-            "locked": placement.locked,
-            "click_through": placement.click_through,
+            "x": place.x,
+            "y": place.y,
+            "width": place.width,
+            "height": place.height,
+            "always_on_top": place.always_on_top,
+            "locked": place.locked,
+            "click_through": place.click_through,
         }))?;
-        if let Ok(mut m) = self.widget_sent_pos.lock() {
-            m.insert(id, (x, y));
-        }
-        Ok((x, y))
+        self.remember_widget(id, project);
+        Ok(())
     }
 
-    /// Remove o widget nativo (o motor apaga a cena dele e sai se não sobrar nada).
-    #[allow(dead_code)]
+    /// Remove o widget (o motor apaga a cena dele e sai se não sobrar nada).
     pub fn remove_widget(&self, id: &str) -> Result<(), String> {
-        if let Ok(mut m) = self.widget_sent_pos.lock() {
+        if let Ok(mut m) = self.widget_sent.lock() {
             m.remove(id);
         }
         // Motor fora do ar: o estado persistido ainda pode citar o widget → limpa à mão.
@@ -535,32 +580,10 @@ impl NativeEngine {
         Ok(())
     }
 
-    /// Travar/destravar arrasto, sempre-no-topo, click-through (campos `None` não mudam).
-    #[allow(dead_code)]
-    pub fn set_widget_flags(
-        &self,
-        id: &str,
-        locked: Option<bool>,
-        always_on_top: Option<bool>,
-        click_through: Option<bool>,
-    ) -> Result<(), String> {
-        pipe_try_once(&json!({
-            "cmd": "SET_WIDGET_FLAGS",
-            "id": id,
-            "locked": locked,
-            "always_on_top": always_on_top,
-            "click_through": click_through,
-        }))
-        .map(|_| ())
-    }
-
-    /// Widgets nativos no ar (posições atuais após arrasto). Vazio se o motor não responde.
-    #[allow(dead_code)]
-    pub fn list_widgets(&self) -> Vec<Value> {
-        pipe_try_once(&json!({ "cmd": "LIST_WIDGETS" }))
-            .ok()
-            .and_then(|r| r.get("widgets").and_then(Value::as_array).cloned())
-            .unwrap_or_default()
+    /// Travar arrasto/tamanho sem reconverter a cena (motor fora do ar: nada a fazer agora, o
+    /// próximo envio leva o valor do projeto).
+    pub fn set_widget_locked(&self, id: &str, locked: bool) -> Result<(), String> {
+        pipe_request(&json!({ "cmd": "SET_WIDGET_FLAGS", "id": id, "locked": locked })).map(|_| ())
     }
 
     /// Grava a preferência no arquivo que o motor lê ao iniciar e, se ele estiver no ar, aplica na
@@ -814,15 +837,27 @@ mod tests {
     use super::*;
 
     #[test]
-    fn widget_ids_and_eligibility() {
-        assert!(is_valid_widget_id("w-1.a_b"));
+    fn widget_ids() {
+        assert!(is_valid_widget_id("w-1.copy2"));
         for bad in ["", "..", "a/b", "a\\b", "x y"] {
             assert!(!is_valid_widget_id(bad), "{bad}");
         }
-        let ok = json!({ "layers": [{ "kind": "TEXT" }, { "kind": "GROUP", "children": [{ "kind": "SCENE_3D" }] }] });
-        assert!(widget_native_eligible(&ok).is_ok());
-        let video = json!({ "layers": [{ "kind": "GROUP", "children": [{ "kind": "VIDEO" }] }] });
-        assert!(widget_native_eligible(&video).is_err());
+    }
+
+    #[test]
+    fn placement_merge_respects_desktop_changes() {
+        let project = WidgetPlacement::from_project(&json!({ "widget": { "posX": 10, "posY": 20, "width": 200, "height": 100 } }));
+        let new = merge_placement(&project, None, None, 1.5);
+        assert_eq!((new.x, new.width, new.height), (10, 300, 150));
+        // Usuário arrastou e redimensionou no desktop: nada muda no projeto, o desktop vence.
+        let moved = WidgetPlacement { x: 500, width: 600, locked: true, ..new };
+        assert_eq!(merge_placement(&project, Some(&project), Some(&moved), 1.5), moved);
+        // Studio reiniciado (sem memória): o desktop também vence.
+        assert_eq!(merge_placement(&project, None, Some(&moved), 1.5), moved);
+        // Só o campo editado no Studio é reaplicado.
+        let edited = WidgetPlacement { width: 400, ..project };
+        let out = merge_placement(&edited, Some(&project), Some(&moved), 1.5);
+        assert_eq!((out.x, out.width, out.locked), (500, 600, true));
     }
 
     #[test]

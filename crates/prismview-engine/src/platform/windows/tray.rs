@@ -17,7 +17,7 @@ use ::windows::Win32::UI::Shell::{
 use ::windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreateIconFromResourceEx, CreatePopupMenu, DestroyIcon, DestroyMenu,
     GetCursorPos, GetSystemMetrics, LoadIconW, PostMessageW, SetForegroundWindow, TrackPopupMenu,
-    HICON, IDI_APPLICATION, LR_DEFAULTCOLOR, MF_SEPARATOR, MF_STRING, SM_CXSMICON, SM_CYSMICON,
+    HICON, HMENU, IDI_APPLICATION, LR_DEFAULTCOLOR, MF_CHECKED, MF_SEPARATOR, MF_STRING, SM_CXSMICON, SM_CYSMICON,
     TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_NONOTIFY, TPM_RETURNCMD, WM_NULL,
 };
 
@@ -32,6 +32,13 @@ const CMD_OPEN_STUDIO: usize = 1001;
 const CMD_TOGGLE_PAUSE: usize = 1002;
 const CMD_REMOVE_WALLPAPER: usize = 1003;
 const CMD_QUIT_ENGINE: usize = 1004;
+const CMD_UNLOCK_WIDGETS: usize = 1005;
+const CMD_WIDGET_LOCK: usize = 1101;
+const CMD_WIDGET_TOP: usize = 1102;
+const CMD_WIDGET_THROUGH: usize = 1103;
+const CMD_WIDGET_DUPLICATE: usize = 1104;
+const CMD_WIDGET_STUDIO: usize = 1105;
+const CMD_WIDGET_REMOVE: usize = 1106;
 
 /// Ação escolhida pelo usuário no menu de contexto da bandeja do motor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -39,7 +46,19 @@ pub enum TrayAction {
     OpenStudio,
     TogglePause,
     RemoveWallpaper,
+    UnlockWidgets,
     QuitEngine,
+}
+
+/// Ação do menu de botão direito de um widget.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WidgetAction {
+    ToggleLock,
+    ToggleTop,
+    ToggleClickThrough,
+    Duplicate,
+    OpenStudio,
+    Remove,
 }
 
 /// Gerencia o ícone de bandeja Win32 vinculado à janela controladora do host.
@@ -106,7 +125,7 @@ impl TrayIcon {
     }
 
     /// Abre o menu nativo na posição do cursor e devolve a ação clicada (se houver).
-    pub(crate) fn show_context_menu(&self, paused: bool) -> Option<TrayAction> {
+    pub(crate) fn show_context_menu(&self, paused: bool, has_widgets: bool) -> Option<TrayAction> {
         if self.hwnd.is_invalid() {
             return None;
         }
@@ -123,32 +142,67 @@ impl TrayIcon {
             let _ = AppendMenuW(menu, MF_STRING, CMD_TOGGLE_PAUSE, pause_label);
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
             let _ = AppendMenuW(menu, MF_STRING, CMD_REMOVE_WALLPAPER, w!("Remover Wallpaper"));
+            if has_widgets {
+                let _ = AppendMenuW(menu, MF_STRING, CMD_UNLOCK_WIDGETS, w!("Destravar widgets"));
+            }
             let _ = AppendMenuW(menu, MF_STRING, CMD_QUIT_ENGINE, w!("Desligar Engine / Sair"));
 
-            let mut pt = POINT::default();
-            let _ = GetCursorPos(&mut pt);
-            // Regra Win32: trazer a janela dona ao primeiro plano para o menu fechar ao clicar fora.
-            let _ = SetForegroundWindow(self.hwnd);
-            let cmd = TrackPopupMenu(
-                menu,
-                TPM_LEFTALIGN | TPM_BOTTOMALIGN | TPM_NONOTIFY | TPM_RETURNCMD,
-                pt.x,
-                pt.y,
-                0,
-                self.hwnd,
-                None,
-            );
-            let _ = PostMessageW(self.hwnd, WM_NULL, WPARAM(0), LPARAM(0));
-            let _ = DestroyMenu(menu);
-
-            match cmd.0 as usize {
+            match self.track(menu) {
                 CMD_OPEN_STUDIO => Some(TrayAction::OpenStudio),
                 CMD_TOGGLE_PAUSE => Some(TrayAction::TogglePause),
                 CMD_REMOVE_WALLPAPER => Some(TrayAction::RemoveWallpaper),
+                CMD_UNLOCK_WIDGETS => Some(TrayAction::UnlockWidgets),
                 CMD_QUIT_ENGINE => Some(TrayAction::QuitEngine),
                 _ => None,
             }
         }
+    }
+
+    /// Menu do widget na posição do cursor; as opções ligadas aparecem marcadas.
+    pub(crate) fn show_widget_menu(&self, locked: bool, top: bool, through: bool) -> Option<WidgetAction> {
+        if self.hwnd.is_invalid() {
+            return None;
+        }
+        unsafe {
+            let menu = CreatePopupMenu().ok()?;
+            let check = |on: bool| if on { MF_STRING | MF_CHECKED } else { MF_STRING };
+            let _ = AppendMenuW(menu, check(locked), CMD_WIDGET_LOCK, w!("Travar posição"));
+            let _ = AppendMenuW(menu, check(top), CMD_WIDGET_TOP, w!("Sempre no topo"));
+            let _ = AppendMenuW(menu, check(through), CMD_WIDGET_THROUGH, w!("Cliques atravessam"));
+            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
+            let _ = AppendMenuW(menu, MF_STRING, CMD_WIDGET_DUPLICATE, w!("Duplicar"));
+            let _ = AppendMenuW(menu, MF_STRING, CMD_WIDGET_STUDIO, w!("Editar no PrismView"));
+            let _ = AppendMenuW(menu, MF_STRING, CMD_WIDGET_REMOVE, w!("Remover da tela"));
+            match self.track(menu) {
+                CMD_WIDGET_LOCK => Some(WidgetAction::ToggleLock),
+                CMD_WIDGET_TOP => Some(WidgetAction::ToggleTop),
+                CMD_WIDGET_THROUGH => Some(WidgetAction::ToggleClickThrough),
+                CMD_WIDGET_DUPLICATE => Some(WidgetAction::Duplicate),
+                CMD_WIDGET_STUDIO => Some(WidgetAction::OpenStudio),
+                CMD_WIDGET_REMOVE => Some(WidgetAction::Remove),
+                _ => None,
+            }
+        }
+    }
+
+    /// Exibe `menu` no cursor, destrói e devolve o comando escolhido (0 = nenhum).
+    unsafe fn track(&self, menu: HMENU) -> usize {
+        let mut pt = POINT::default();
+        let _ = GetCursorPos(&mut pt);
+        // Regra Win32: trazer a janela dona ao primeiro plano para o menu fechar ao clicar fora.
+        let _ = SetForegroundWindow(self.hwnd);
+        let cmd = TrackPopupMenu(
+            menu,
+            TPM_LEFTALIGN | TPM_BOTTOMALIGN | TPM_NONOTIFY | TPM_RETURNCMD,
+            pt.x,
+            pt.y,
+            0,
+            self.hwnd,
+            None,
+        );
+        let _ = PostMessageW(self.hwnd, WM_NULL, WPARAM(0), LPARAM(0));
+        let _ = DestroyMenu(menu);
+        cmd.0 as usize
     }
 
     fn add_icon(&mut self) {

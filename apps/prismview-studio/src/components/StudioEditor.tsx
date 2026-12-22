@@ -464,8 +464,8 @@ export const StudioEditor: React.FC<StudioEditorProps> = ({
 
   const history = useHistory<PrismProject>({ limit: 50, resetKey: project.id });
 
-  const canvasLogicalW = project.packageType === "WIDGET" ? Math.max(160, project.widget.width) : 1920;
-  const canvasLogicalH = project.packageType === "WIDGET" ? Math.max(100, project.widget.height) : 1080;
+  const canvasLogicalW = project.packageType === "WIDGET" ? Math.max(48, project.widget.width) : 1920;
+  const canvasLogicalH = project.packageType === "WIDGET" ? Math.max(48, project.widget.height) : 1080;
 
   // Measure the center stage so the wallpaper/widget frame ALWAYS fits 100% inside both width & height
   // (zero vertical clipping on 1536×864 / 125% DPI or short windows, matching exact desktop monitor aspect).
@@ -661,8 +661,8 @@ export const StudioEditor: React.FC<StudioEditorProps> = ({
     const root = stageRef.current;
     if (!root) return map;
     const cur = projectRef.current;
-    const logW = cur.packageType === "WIDGET" ? Math.max(160, cur.widget.width) : 1920;
-    const logH = cur.packageType === "WIDGET" ? Math.max(100, cur.widget.height) : 1080;
+    const logW = cur.packageType === "WIDGET" ? Math.max(48, cur.widget.width) : 1920;
+    const logH = cur.packageType === "WIDGET" ? Math.max(48, cur.widget.height) : 1080;
     const frameEl = root.firstElementChild as HTMLElement | null;
     const fw = frameEl?.clientWidth || logW;
     const fh = frameEl?.clientHeight || logH;
@@ -1214,8 +1214,8 @@ export const StudioEditor: React.FC<StudioEditorProps> = ({
       const cur = projectRef.current;
       const ids = selectedIdsRef.current;
       if (ids.length === 0) return;
-      const w = cur.packageType === "WIDGET" ? Math.max(160, cur.widget.width) : 1920;
-      const h = cur.packageType === "WIDGET" ? Math.max(100, cur.widget.height) : 1080;
+      const w = cur.packageType === "WIDGET" ? Math.max(48, cur.widget.width) : 1920;
+      const h = cur.packageType === "WIDGET" ? Math.max(48, cur.widget.height) : 1080;
       const measured = measureLogicalLayerSizes();
       const nextLayers = alignLayers(cur.layers, ids, mode, reference, w, h, measured);
       if (nextLayers !== cur.layers) {
@@ -1229,8 +1229,8 @@ export const StudioEditor: React.FC<StudioEditorProps> = ({
     const cur = projectRef.current;
     const ids = selectedIdsRef.current;
     if (ids.length === 0) return;
-    const w = cur.packageType === "WIDGET" ? Math.max(160, cur.widget.width) : 1920;
-    const h = cur.packageType === "WIDGET" ? Math.max(100, cur.widget.height) : 1080;
+    const w = cur.packageType === "WIDGET" ? Math.max(48, cur.widget.width) : 1920;
+    const h = cur.packageType === "WIDGET" ? Math.max(48, cur.widget.height) : 1080;
     const measured = measureLogicalLayerSizes();
     const nextLayers = centerLayersOnScreen(cur.layers, ids, w, h, measured);
     if (nextLayers !== cur.layers) {
@@ -1244,8 +1244,8 @@ export const StudioEditor: React.FC<StudioEditorProps> = ({
       const cur = projectRef.current;
       const ids = selectedIdsRef.current;
       if (ids.length < 3) return;
-      const w = cur.packageType === "WIDGET" ? Math.max(160, cur.widget.width) : 1920;
-      const h = cur.packageType === "WIDGET" ? Math.max(100, cur.widget.height) : 1080;
+      const w = cur.packageType === "WIDGET" ? Math.max(48, cur.widget.width) : 1920;
+      const h = cur.packageType === "WIDGET" ? Math.max(48, cur.widget.height) : 1080;
       const measured = measureLogicalLayerSizes();
       const nextLayers = distributeLayers(cur.layers, ids, axis, w, h, measured);
       if (nextLayers !== cur.layers) {
@@ -1359,8 +1359,8 @@ export const StudioEditor: React.FC<StudioEditorProps> = ({
     const cur = projectRef.current;
     const ids = selectedIdsRef.current;
     if (ids.length === 0) return;
-    const w = cur.packageType === "WIDGET" ? Math.max(160, cur.widget.width) : 1920;
-    const h = cur.packageType === "WIDGET" ? Math.max(100, cur.widget.height) : 1080;
+    const w = cur.packageType === "WIDGET" ? Math.max(48, cur.widget.width) : 1920;
+    const h = cur.packageType === "WIDGET" ? Math.max(48, cur.widget.height) : 1080;
     const { layers, groupId } = groupLayersByIds(cur.layers, ids, w, h);
     if (!groupId) return;
     applyDiscreteChange({ ...cur, layers });
@@ -1375,8 +1375,8 @@ export const StudioEditor: React.FC<StudioEditorProps> = ({
     if (!targetId) return;
     const target = findLayerById(cur.layers, targetId);
     if (!target || target.kind !== "GROUP") return;
-    const w = cur.packageType === "WIDGET" ? Math.max(160, cur.widget.width) : 1920;
-    const h = cur.packageType === "WIDGET" ? Math.max(100, cur.widget.height) : 1080;
+    const w = cur.packageType === "WIDGET" ? Math.max(48, cur.widget.width) : 1920;
+    const h = cur.packageType === "WIDGET" ? Math.max(48, cur.widget.height) : 1080;
     const { layers, childIds } = ungroupLayerById(cur.layers, targetId, w, h);
     applyDiscreteChange({ ...cur, layers });
     setSelectedIds(childIds);
@@ -1535,8 +1535,8 @@ export const StudioEditor: React.FC<StudioEditorProps> = ({
 
       if (!cur.placement) return;
       const proj = projectRef.current;
-      const w = proj.packageType === "WIDGET" ? Math.max(160, proj.widget.width) : 1920;
-      const h = proj.packageType === "WIDGET" ? Math.max(100, proj.widget.height) : 1080;
+      const w = proj.packageType === "WIDGET" ? Math.max(48, proj.widget.width) : 1920;
+      const h = proj.packageType === "WIDGET" ? Math.max(48, proj.widget.height) : 1080;
       const nextLayers = moveLayersByDrop(
         proj.layers,
         cur.dragIds,

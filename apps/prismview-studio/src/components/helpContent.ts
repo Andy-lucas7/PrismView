@@ -317,7 +317,7 @@ const GETTING_STARTED: HelpSection[] = [
         t: "ul",
         items: [
           "Wallpaper: ocupa o desktop inteiro, em todos os monitores. Pode ter vídeo, imagem, texto, vidro e modelo 3D.",
-          "Widget: janela transparente do tamanho que você definir, fixada no desktop (relógio, música, telemetria). Pode ser movida e travada.",
+          "Widget: janela transparente do tamanho que você definir, fixada no desktop (relógio, música, telemetria). Dá para mover, redimensionar, travar e colocar várias cópias.",
           "Pacote .prism: arquivo zip com o projeto e suas mídias. Serve para exportar, compartilhar e importar (widgets usam .widget.prism).",
         ],
       },
@@ -512,7 +512,7 @@ const EDITOR: HelpSection[] = [
         t: "ul",
         items: [
           "Aplicar no Desktop: converte o projeto e entrega ao motor nativo, que roda em segundo plano. Depois disso o Studio pode ser fechado e o wallpaper continua.",
-          "Fixar Widget: cria uma janela transparente no desktop. Arraste para mover; travar o widget faz o clique passar por ele.",
+          "Fixar Widget: o motor cria uma janela transparente no desktop, que volta sozinha no login. Arraste para mover (encaixa em bordas e outros widgets), puxe o canto inferior direito para redimensionar (Shift = proporção livre) e use o botão direito para travar, deixar no topo, atravessar cliques, duplicar ou remover.",
           "Remover: no card do wallpaper ativo (ou pelo ícone da bandeja) tira o wallpaper do desktop; o projeto continua salvo.",
           "Exportar: grava o pacote .prism (ou .widget.prism) com tudo o que o projeto usa.",
           "Se o aplicado fica diferente do canvas, veja o painel de compatibilidade do inspetor: ele lista o que o desktop ainda não desenha.",

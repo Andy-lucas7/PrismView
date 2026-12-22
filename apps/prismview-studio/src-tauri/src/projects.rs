@@ -206,23 +206,16 @@ pub(crate) async fn save_project(project: Value) -> Result<Value, String> {
 
 #[tauri::command]
 pub(crate) async fn delete_project(
-    app: AppHandle,
     state: tauri::State<'_, SharedState>,
+    engine: tauri::State<'_, native_engine::SharedEngine>,
     project_id: String,
 ) -> Result<(), String> {
     let state_arc = Arc::clone(state.inner());
+    let engine = Arc::clone(engine.inner());
     tauri::async_runtime::spawn_blocking(move || {
-        // Remove from runtime state first and close any active windows referencing this project
-        let labels_to_close: Vec<String> = {
+        unpin_project(&engine, &project_id)?;
+        {
             let mut st = state_arc.lock().map_err(|e| e.to_string())?;
-            let mut close_list = Vec::new();
-            st.dirty_widget_saves.remove(&project_id);
-            if st.pinned_widgets.remove(&project_id).is_some() {
-                let wlbl = format!("widget-{}", sanitize_name(&project_id));
-                st.widget_labels.remove(&wlbl);
-                st.ready_windows.remove(&wlbl);
-                close_list.push(wlbl);
-            }
             if st
                 .active_wallpaper
                 .as_ref()
@@ -231,16 +224,6 @@ pub(crate) async fn delete_project(
                 == Some(project_id.as_str())
             {
                 st.active_wallpaper = None;
-            }
-            if !close_list.is_empty() {
-                refresh_parallax_targets(&mut st);
-                save_session_from_state(&st);
-            }
-            close_list
-        };
-        for lbl in labels_to_close {
-            if let Some(win) = app.get_webview_window(&lbl) {
-                let _ = win.close();
             }
         }
 

@@ -11,6 +11,7 @@ mod ipc_server;
 mod native;
 #[allow(dead_code)]
 mod platform;
+mod video_set;
 mod widgets;
 
 fn main() {

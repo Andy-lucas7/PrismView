@@ -16,7 +16,7 @@ use windows::Media::Control::{
     GlobalSystemMediaTransportControlsSessionPlaybackStatus,
 };
 use windows::Storage::Streams::{DataReader, IRandomAccessStreamReference};
-use windows::Win32::Foundation::{BOOL, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows::Win32::Foundation::{BOOL, HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     EnumDisplayMonitors, GetMonitorInfoW, MonitorFromWindow, HDC, HMONITOR, MONITORINFO,
     MONITORINFOEXW, MONITOR_DEFAULTTONEAREST,
@@ -31,12 +31,10 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, EnumWindows, GetClassNameW,
-    GetCursorPos, GetForegroundWindow, GetMessageW, GetSystemMetrics, GetWindowLongW, GetWindowRect,
-    GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, IsZoomed, KillTimer,
-    PostQuitMessage, RegisterClassExW, RegisterWindowMessageW, SetTimer, SetWindowLongW,
-    SetWindowPos, TranslateMessage, UnregisterClassW, GWL_EXSTYLE, HWND_BOTTOM,
-    MONITORINFOF_PRIMARY, MSG, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN,
-    SM_YVIRTUALSCREEN, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, WINDOW_STYLE,
+    GetForegroundWindow, GetMessageW, GetSystemMetrics, GetWindowLongW, GetWindowRect,
+    GetWindowThreadProcessId, IsIconic, IsWindowVisible, IsZoomed, KillTimer,
+    PostQuitMessage, RegisterClassExW, RegisterWindowMessageW, SetTimer, TranslateMessage, UnregisterClassW, GWL_EXSTYLE, MONITORINFOF_PRIMARY, MSG, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN,
+    SM_YVIRTUALSCREEN, WINDOW_STYLE,
     WM_CLOSE, WM_DISPLAYCHANGE, WM_ENDSESSION, WM_QUERYENDSESSION, WM_TIMER, WNDCLASSEXW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
     WS_EX_TRANSPARENT,
 };
@@ -260,41 +258,6 @@ pub fn enumerate_monitors() -> Vec<MonitorInfoDto> {
     monitors
 }
 
-/// Returns whether a cached WorkerW HWND is still alive (detects explorer.exe restarts).
-pub fn is_window_alive(hwnd_raw: isize) -> bool {
-    if hwnd_raw == 0 {
-        return false;
-    }
-    unsafe { IsWindow(HWND(hwnd_raw as *mut core::ffi::c_void)).as_bool() }
-}
-
-pub fn configure_desktop_widget_window(hwnd_raw: isize, locked: bool) {
-    let hwnd = HWND(hwnd_raw as *mut core::ffi::c_void);
-    if hwnd.is_invalid() {
-        return;
-    }
-    unsafe {
-        let cur_ex = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
-        // Travado = só não arrasta: os botões continuam recebendo clique (sem `WS_EX_TRANSPARENT`).
-        let mut next_ex = (cur_ex | WS_EX_TOOLWINDOW.0) & !WS_EX_TRANSPARENT.0;
-        if locked {
-            next_ex |= WS_EX_NOACTIVATE.0;
-        } else {
-            next_ex &= !WS_EX_NOACTIVATE.0;
-        }
-        let _ = SetWindowLongW(hwnd, GWL_EXSTYLE, next_ex as i32);
-        let _ = SetWindowPos(
-            hwnd,
-            HWND_BOTTOM,
-            0,
-            0,
-            0,
-            0,
-            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED,
-        );
-    }
-}
-
 #[link(name = "dwmapi")]
 extern "system" {
     fn DwmGetWindowAttribute(
@@ -498,62 +461,6 @@ pub fn monitor_id_for_point(monitors: &[MonitorInfoDto], x: i32, y: i32) -> Opti
         }
     }
     monitors.first().map(|m| m.id.clone())
-}
-
-pub fn poll_cursor_raw() -> Option<(i32, i32)> {
-    unsafe {
-        let mut pt = POINT::default();
-        if GetCursorPos(&mut pt).is_ok() {
-            return Some((pt.x, pt.y));
-        }
-    }
-    None
-}
-
-pub fn normalize_cursor_for_monitor(px: i32, py: i32, mon: &MonitorInfoDto) -> [f32; 2] {
-    let nx = ((px - mon.x) as f32 / mon.width.max(1) as f32).clamp(0.0, 1.0);
-    let ny = ((py - mon.y) as f32 / mon.height.max(1) as f32).clamp(0.0, 1.0);
-    [nx, ny]
-}
-
-#[link(name = "user32")]
-extern "system" {
-    fn GetAsyncKeyState(vkey: i32) -> i16;
-    fn WindowFromPoint(point: POINT) -> HWND;
-    fn GetAncestor(hwnd: HWND, ga_flags: u32) -> HWND;
-}
-
-const VK_LBUTTON: i32 = 0x01;
-const GA_ROOT: u32 = 2;
-
-/// Non-blocking check for left mouse button state (zero global hooks, zero input lag).
-pub fn is_left_button_down() -> bool {
-    unsafe { (GetAsyncKeyState(VK_LBUTTON) as u16 & 0x8000) != 0 }
-}
-
-/// Returns true only when the screen point directly hits the Windows desktop shell
-/// (Progman / WorkerW / SHELLDLL_DefView / SysListView32), preventing clicks inside
-/// foreground apps or games from firing wallpaper 3D raycast events.
-pub fn is_point_on_desktop(px: i32, py: i32) -> bool {
-    unsafe {
-        let hwnd = WindowFromPoint(POINT { x: px, y: py });
-        if hwnd.is_invalid() {
-            return false;
-        }
-        let cls = hwnd_class_name(hwnd);
-        if matches!(
-            cls.as_str(),
-            "Progman" | "WorkerW" | "SysListView32" | "SHELLDLL_DefView" | "FolderView"
-        ) {
-            return true;
-        }
-        let root = GetAncestor(hwnd, GA_ROOT);
-        if !root.is_invalid() {
-            let root_cls = hwnd_class_name(root);
-            return matches!(root_cls.as_str(), "Progman" | "WorkerW");
-        }
-        false
-    }
 }
 
 struct RecoveryHookState {

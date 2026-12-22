@@ -9,8 +9,12 @@ import {
   Box,
   ChevronDown,
   ChevronRight,
+  ArrowUpToLine,
   Compass,
+  Copy,
   Download,
+  Lock,
+  MousePointerClick,
   Film,
   Layers,
   Loader2,
@@ -24,7 +28,6 @@ import {
   Sliders,
   Sparkles,
   Trash2,
-  Unlock,
   Upload,
   Wand2,
   X,
@@ -2648,24 +2651,6 @@ const StudioHubApp: React.FC = () => {
                             </span>
                           </div>
                           <div className="flex items-center gap-1">
-                            {pinned && isLocked && (
-                              <button
-                                type="button"
-                                onClick={async () => {
-                                  const rt = await invokeCmd<RuntimeState>("set_widget_locked", {
-                                    widgetId: w.id,
-                                    locked: false,
-                                  }).catch(() => null);
-                                  if (rt) setRuntime(rt);
-                                  notify(`Widget "${w.title}" destravado`);
-                                }}
-                                disabled={busy !== null}
-                                title="Destravar posição"
-                                className={`${LOCK_CLS} px-2.5 py-1 rounded-full prism-pill-idle text-[10px] flex items-center gap-1`}
-                              >
-                                <Unlock className="w-3 h-3" /> Destravar
-                              </button>
-                            )}
                             <button
                               type="button"
                               onClick={() => exportProject(w)}
@@ -2692,6 +2677,53 @@ const StudioHubApp: React.FC = () => {
                             )}
                           </div>
                         </div>
+                        {pinned && (
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {([
+                              ["locked", isLocked, Lock, "Travar", "Não arrasta nem redimensiona; os botões seguem clicáveis"],
+                              ["alwaysOnTop", Boolean(w.widget.alwaysOnTop), ArrowUpToLine, "No topo", "Fica acima das janelas"],
+                              ["clickThrough", Boolean(w.widget.clickThrough), MousePointerClick, "Atravessar", "Cliques passam para o que está atrás"],
+                            ] as const).map(([key, on, Icon, label, hint]) => (
+                              <button
+                                key={key}
+                                type="button"
+                                aria-pressed={on}
+                                title={hint}
+                                disabled={busy !== null}
+                                onClick={async () => {
+                                  const next = { ...w, widget: { ...w.widget, [key]: !on } };
+                                  await persistProjectImmediate(next);
+                                  if (key !== "locked") return void pinWidget(next, true);
+                                  const rt = await invokeCmd<RuntimeState>("set_widget_locked", {
+                                    widgetId: w.id,
+                                    locked: !on,
+                                  }).catch(() => null);
+                                  if (rt) setRuntime(rt);
+                                }}
+                                className={`${LOCK_CLS} px-2.5 py-1 rounded-full ${on ? "prism-pill-active" : "prism-pill-idle"} text-[10px] flex items-center gap-1`}
+                              >
+                                <Icon className="w-3 h-3" /> {label}
+                              </button>
+                            ))}
+                            <button
+                              type="button"
+                              title="Colocar mais uma cópia deste widget na tela"
+                              disabled={busy !== null}
+                              onClick={() =>
+                                void withBusy(`pin:${w.id}`, async () => {
+                                  try {
+                                    setRuntime(await invokeCmd<RuntimeState>("add_widget_copy", { project: w }));
+                                  } catch (err) {
+                                    notify(friendlyError(err, "Não foi possível criar a cópia."));
+                                  }
+                                })
+                              }
+                              className={`${LOCK_CLS} px-2.5 py-1 rounded-full prism-pill-idle text-[10px] flex items-center gap-1`}
+                            >
+                              <Copy className="w-3 h-3" /> Cópia
+                            </button>
+                          </div>
+                        )}
                         <ExposedGlobalsPanel
                           project={w}
                           onImmediateChange={(nextW) => {
