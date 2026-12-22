@@ -10,6 +10,7 @@ license.workspace = true
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+prism-core = { path = "../../../crates/prism-core" }
 tauri = { version = "2", features = ["protocol-asset", "tray-icon"] }
 tauri-plugin-single-instance = "2"
 serde.workspace = true
@@ -41,4 +42,3 @@ custom-protocol = ["tauri/custom-protocol"]
 
 [dev-dependencies]
 # Só nos testes: confere que o conversor gera o schema que o motor lê.
-prism-core = { path = "../../../crates/prism-core" }

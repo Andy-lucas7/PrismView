@@ -147,6 +147,8 @@ pub struct TelemetryValues {
     /// VRAM dedicada em uso / orçamento (MiB).
     pub gpu_mem_used_mb: Option<f32>,
     pub gpu_mem_budget_mb: Option<f32>,
+    /// VRAM do sistema, rede e disco (zerado sem demanda `GPU_TELEMETRY`).
+    pub meters: prism_core::sysmetrics::Meters,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -217,6 +219,7 @@ pub struct SignalBus {
     gpu: AtomicF32,
     gpu_mem_used: AtomicF32,
     gpu_mem_budget: AtomicF32,
+    meters: std::sync::Mutex<prism_core::sysmetrics::Meters>,
     power_version: AtomicU64,
     battery: AtomicF32,
     on_battery: AtomicBool,
@@ -276,6 +279,7 @@ impl SignalBus {
             gpu: AtomicF32::new(f32::NAN),
             gpu_mem_used: AtomicF32::new(f32::NAN),
             gpu_mem_budget: AtomicF32::new(f32::NAN),
+            meters: Default::default(),
             power_version: AtomicU64::new(0),
             battery: AtomicF32::new(f32::NAN),
             on_battery: AtomicBool::new(false),
@@ -504,6 +508,10 @@ impl SignalBus {
         self.gpu.store(t.gpu_percent.unwrap_or(f32::NAN), Ordering::Relaxed);
         self.gpu_mem_used.store(t.gpu_mem_used_mb.unwrap_or(f32::NAN), Ordering::Relaxed);
         self.gpu_mem_budget.store(t.gpu_mem_budget_mb.unwrap_or(f32::NAN), Ordering::Relaxed);
+        // Só o motor lê; o lock é curto e sem disputa (1 escrita por amostra).
+        if let Ok(mut meters) = self.meters.lock() {
+            *meters = t.meters;
+        }
         self.telemetry_version.fetch_add(1, Ordering::Release);
         self.mark(SignalKind::TELEMETRY);
     }
@@ -533,7 +541,12 @@ impl SignalBus {
             gpu_percent: opt(self.gpu.load(Ordering::Relaxed)),
             gpu_mem_used_mb: opt(self.gpu_mem_used.load(Ordering::Relaxed)),
             gpu_mem_budget_mb: opt(self.gpu_mem_budget.load(Ordering::Relaxed)),
+            meters: self.meters(),
         }
+    }
+
+    pub fn meters(&self) -> prism_core::sysmetrics::Meters {
+        self.meters.lock().map(|m| *m).unwrap_or_default()
     }
 
     pub fn power(&self) -> PowerValues {

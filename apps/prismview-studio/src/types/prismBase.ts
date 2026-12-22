@@ -460,7 +460,7 @@ export interface SceneLayer {
     maxWidth?: number;
   };
   progress?: {
-    source: "MEDIA" | "CPU" | "RAM" | "BATTERY";
+    source: "MEDIA" | "CPU" | "RAM" | "BATTERY" | "GPU" | "DISK";
     fillColor: string;
     fillAlpha: number;
     trackColor: string;
@@ -510,6 +510,12 @@ export interface LiveTelemetry {
   ram_used_gb: number;
   ram_total_gb: number;
   hostname: string;
+  gpu_percent?: number | null;
+  vram_used_gb?: number | null;
+  net_down_mbps?: number;
+  net_up_mbps?: number;
+  disk_percent?: number;
+  disk_free_gb?: number;
   battery_percent: number;
   battery_charging: boolean;
   media: {

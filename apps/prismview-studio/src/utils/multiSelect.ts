@@ -119,7 +119,7 @@ export interface MergedSvgProps {
 }
 
 export interface MergedProgressProps {
-  source: MergedField<"MEDIA" | "CPU" | "RAM" | "BATTERY">;
+  source: MergedField<"MEDIA" | "CPU" | "RAM" | "BATTERY" | "GPU" | "DISK">;
   fillColor: MergedField<string>;
   fillAlpha: MergedField<number>;
   trackColor: MergedField<string>;

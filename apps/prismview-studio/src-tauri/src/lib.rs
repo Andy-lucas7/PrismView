@@ -69,6 +69,8 @@ pub struct LiveTelemetryDto {
     pub battery_percent: u8,
     pub battery_charging: bool,
     pub media: LiveMediaDto,
+    #[serde(flatten)]
+    pub meters: prism_core::sysmetrics::Meters,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

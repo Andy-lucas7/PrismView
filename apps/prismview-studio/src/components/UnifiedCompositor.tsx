@@ -1464,6 +1464,10 @@ export const UnifiedCompositor: React.FC<UnifiedCompositorProps> = ({
             ratio = Math.max(0, Math.min(1, telemetry.cpu_percent / 100));
           } else if (src === "RAM") {
             ratio = Math.max(0, Math.min(1, telemetry.ram_percent / 100));
+          } else if (src === "GPU") {
+            ratio = Math.max(0, Math.min(1, (telemetry.gpu_percent ?? 0) / 100));
+          } else if (src === "DISK") {
+            ratio = Math.max(0, Math.min(1, (telemetry.disk_percent ?? 0) / 100));
           } else if (src === "BATTERY") {
             ratio = Math.max(0, Math.min(1, telemetry.battery_percent / 100));
           }

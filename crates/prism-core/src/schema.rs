@@ -1405,6 +1405,8 @@ impl DirtyFlags {
     pub const POINTER: Self = Self(1 << 6);
     pub const GEOMETRY: Self = Self(1 << 7);
     pub const BACKGROUND: Self = Self(1 << 8);
+    /// GPU, VRAM, rede e disco (amostrados só quando alguma fórmula os lê).
+    pub const SYSTEM_METERS: Self = Self(1 << 9);
     pub const FULL_REBUILD: Self = Self(0xFFFF_FFFF);
 
     pub fn is_empty(self) -> bool {

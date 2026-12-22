@@ -284,6 +284,8 @@ impl Ctx {
                     "CPU" => "$sys(cpu)$",
                     "RAM" => "$sys(ram)$",
                     "BATTERY" => "$bi(level)$",
+                    "GPU" => "$sys(gpu)$",
+                    "DISK" => "$sys(disk)$",
                     _ => "$mi(pct)$",
                 });
             }

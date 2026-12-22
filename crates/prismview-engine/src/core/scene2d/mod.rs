@@ -401,6 +401,9 @@ impl SceneRenderer {
         if self.deps.intersects(DirtyFlags::SYSTEM_METRICS) {
             demand |= SignalKind::TELEMETRY | SignalKind::POWER;
         }
+        if self.deps.intersects(DirtyFlags::SYSTEM_METERS) {
+            demand |= SignalKind::GPU_TELEMETRY;
+        }
         // `PrismGlobals`: áudio, cursor e bateria.
         if self.espectro.is_active() {
             demand |= SignalKind::AUDIO | SignalKind::MOUSE | SignalKind::POWER;

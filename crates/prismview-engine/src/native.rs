@@ -1091,6 +1091,9 @@ impl NativeApp {
         if self.formula_deps.intersects(DirtyFlags::SYSTEM_METRICS) {
             d |= SignalKind::TELEMETRY | SignalKind::POWER;
         }
+        if self.formula_deps.intersects(DirtyFlags::SYSTEM_METERS) {
+            d |= SignalKind::GPU_TELEMETRY;
+        }
         d
     }
 
@@ -1380,7 +1383,12 @@ impl NativeApp {
         } else {
             100
         };
+        let meters = bus.meters();
         let sys = &mut self.ctx.system;
+        if sys.meters != meters {
+            sys.meters = meters;
+            changed.insert(DirtyFlags::SYSTEM_METRICS);
+        }
         if sys.cpu_percent.round() != cpu.round()
             || sys.ram_percent.round() != ram.round()
             || sys.battery_percent != bat

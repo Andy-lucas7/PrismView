@@ -2,9 +2,9 @@
 //!
 //! - CPU: delta de `GetSystemTimes` (porte do Estúdio, sem estado global).
 //! - RAM: `GlobalMemoryStatusEx`.
-//! - GPU: PDH `\GPU Engine(*engtype_3D)\Utilization Percentage` (soma das instâncias, como o
-//!   Gerenciador de Tarefas) + VRAM via `IDXGIAdapter3::QueryVideoMemoryInfo`. A query PDH só
-//!   existe enquanto há demanda `TELEMETRY` (fechada ao sair).
+//! - GPU, VRAM, rede e disco: `prism_core::sysmetrics` + VRAM do processo via
+//!   `IDXGIAdapter3::QueryVideoMemoryInfo`. A query PDH só existe enquanto há demanda
+//!   `GPU_TELEMETRY` (fechada ao sair).
 //! - Energia: `GetSystemPowerStatus` (bateria, tomada, economia de bateria). Barata: amostrada em
 //!   `power_interval` também quando só `POWER` é pedido (governador).
 //!
@@ -20,10 +20,11 @@ use ::windows::Win32::Graphics::Dxgi::{
 };
 use ::windows::core::Interface;
 
+use prism_core::sysmetrics::SystemMeters;
+
 use super::{SensorsConfig, Shared};
 use crate::engine_core::signals::{PowerValues, SignalKind, TelemetryValues};
 
-const GPU_COUNTER_PATH: &str = "\\GPU Engine(*engtype_3D)\\Utilization Percentage";
 const DXGI_ADAPTER_FLAG_SOFTWARE: u32 = 2;
 const BYTES_PER_MB: f32 = 1024.0 * 1024.0;
 const BYTES_PER_GB: f64 = 1024.0 * 1024.0 * 1024.0;
@@ -73,42 +74,6 @@ extern "system" {
     fn GetSystemTimes(idle: *mut FileTime, kernel: *mut FileTime, user: *mut FileTime) -> i32;
     fn GetSystemPowerStatus(status: *mut SystemPowerStatus) -> i32;
     fn GlobalMemoryStatusEx(buffer: *mut MemoryStatusEx) -> i32;
-}
-
-/// `PDH_FMT_COUNTERVALUE` com formato double (união de 8 B alinhada após `CStatus`).
-#[repr(C)]
-#[derive(Clone, Copy)]
-struct PdhFmtCounterValue {
-    c_status: u32,
-    double_value: f64,
-}
-
-#[repr(C)]
-#[derive(Clone, Copy)]
-struct PdhFmtCounterValueItemW {
-    name: *mut u16,
-    value: PdhFmtCounterValue,
-}
-
-const PDH_FMT_DOUBLE: u32 = 0x0000_0200;
-const PDH_FMT_NOCAP100: u32 = 0x0000_8000;
-const PDH_MORE_DATA: u32 = 0x8000_07D2;
-const PDH_CSTATUS_VALID_DATA: u32 = 0;
-const PDH_CSTATUS_NEW_DATA: u32 = 1;
-
-#[link(name = "pdh", kind = "raw-dylib")]
-extern "system" {
-    fn PdhOpenQueryW(data_source: *const u16, user_data: usize, query: *mut isize) -> u32;
-    fn PdhAddEnglishCounterW(query: isize, path: *const u16, user_data: usize, counter: *mut isize) -> u32;
-    fn PdhCollectQueryData(query: isize) -> u32;
-    fn PdhGetFormattedCounterArrayW(
-        counter: isize,
-        format: u32,
-        buffer_size: *mut u32,
-        item_count: *mut u32,
-        items: *mut PdhFmtCounterValueItemW,
-    ) -> u32;
-    fn PdhCloseQuery(query: isize) -> u32;
 }
 
 // ───────────── amostradores ─────────────
@@ -178,97 +143,6 @@ impl CpuSampler {
     }
 }
 
-struct GpuUsage {
-    query: isize,
-    counter: isize,
-    primed: bool,
-    items: Vec<PdhFmtCounterValueItemW>,
-}
-
-impl GpuUsage {
-    fn open() -> Option<Self> {
-        let path: Vec<u16> = GPU_COUNTER_PATH.encode_utf16().chain(std::iter::once(0)).collect();
-        let mut query = 0isize;
-        if unsafe { PdhOpenQueryW(std::ptr::null(), 0, &mut query) } != 0 {
-            return None;
-        }
-        let mut counter = 0isize;
-        if unsafe { PdhAddEnglishCounterW(query, path.as_ptr(), 0, &mut counter) } != 0 {
-            unsafe { PdhCloseQuery(query) };
-            return None;
-        }
-        let mut s = Self {
-            query,
-            counter,
-            primed: false,
-            items: Vec::with_capacity(64),
-        };
-        // Contador de taxa: a 1ª coleta só prepara a referência.
-        s.primed = unsafe { PdhCollectQueryData(query) } == 0;
-        Some(s)
-    }
-
-    /// Soma da utilização 3D de todas as instâncias (processos × engines), limitada a 100.
-    fn sample(&mut self) -> Option<f32> {
-        if unsafe { PdhCollectQueryData(self.query) } != 0 {
-            return None;
-        }
-        if !self.primed {
-            self.primed = true;
-            return None;
-        }
-        let item_size = std::mem::size_of::<PdhFmtCounterValueItemW>() as u32;
-        for _ in 0..3 {
-            let mut bytes = (self.items.capacity() as u32).saturating_mul(item_size);
-            let mut count = 0u32;
-            let ptr = if self.items.capacity() == 0 {
-                std::ptr::null_mut()
-            } else {
-                self.items.as_mut_ptr()
-            };
-            let status = unsafe {
-                PdhGetFormattedCounterArrayW(
-                    self.counter,
-                    PDH_FMT_DOUBLE | PDH_FMT_NOCAP100,
-                    &mut bytes,
-                    &mut count,
-                    ptr,
-                )
-            };
-            if status == PDH_MORE_DATA {
-                // Buffer inclui as strings dos nomes após os itens: cresce em itens inteiros.
-                let need = (bytes as usize).div_ceil(item_size as usize) + 8;
-                self.items.reserve(need.saturating_sub(self.items.len()));
-                continue;
-            }
-            if status != 0 {
-                return None;
-            }
-            let count = (count as usize).min(self.items.capacity());
-            // SAFETY: PDH escreveu `count` itens válidos no buffer (capacidade reservada).
-            let items = unsafe { std::slice::from_raw_parts(self.items.as_ptr(), count) };
-            let mut sum = 0.0f64;
-            for item in items {
-                let st = item.value.c_status;
-                if st == PDH_CSTATUS_VALID_DATA || st == PDH_CSTATUS_NEW_DATA {
-                    let v = item.value.double_value;
-                    if v.is_finite() && v > 0.0 {
-                        sum += v;
-                    }
-                }
-            }
-            return Some(round1(sum.clamp(0.0, 100.0) as f32));
-        }
-        None
-    }
-}
-
-impl Drop for GpuUsage {
-    fn drop(&mut self) {
-        unsafe { PdhCloseQuery(self.query) };
-    }
-}
-
 /// VRAM local do adapter (mesmo LUID do renderer quando informado; senão o 1º adapter de hardware).
 struct GpuMemory {
     adapter: IDXGIAdapter3,
@@ -322,7 +196,7 @@ impl GpuMemory {
 
 pub(super) fn run(shared: Arc<Shared>, config: SensorsConfig) {
     let mut cpu = CpuSampler::default();
-    let mut gpu: Option<GpuUsage> = None;
+    let mut meters: Option<SystemMeters> = None;
     let mut vram: Option<GpuMemory> = None;
     let mut gpu_tried = false;
     let mut last_power: Option<Instant> = None;
@@ -333,9 +207,9 @@ pub(super) fn run(shared: Arc<Shared>, config: SensorsConfig) {
         let telemetry = demand.contains(SignalKind::TELEMETRY) || gpu_telemetry;
         let power = demand.contains(SignalKind::POWER) || telemetry;
 
-        if !gpu_telemetry && (gpu.is_some() || vram.is_some() || gpu_tried) {
+        if !gpu_telemetry && (meters.is_some() || vram.is_some() || gpu_tried) {
             // Libera a query PDH e o adapter DXGI assim que ninguém mais pede telemetria de GPU.
-            gpu = None;
+            meters = None;
             vram = None;
             gpu_tried = false;
         }
@@ -346,7 +220,7 @@ pub(super) fn run(shared: Arc<Shared>, config: SensorsConfig) {
         if telemetry {
             if gpu_telemetry && !gpu_tried {
                 gpu_tried = true;
-                gpu = GpuUsage::open();
+                meters = SystemMeters::open();
                 vram = GpuMemory::open(config.gpu_adapter_luid);
             }
             let (ram_percent, ram_used_gb, ram_total_gb) = sample_memory();
@@ -354,12 +228,14 @@ pub(super) fn run(shared: Arc<Shared>, config: SensorsConfig) {
                 Some((u, b)) => (Some(u), Some(b)),
                 None => (None, None),
             };
+            let sampled = meters.as_mut().map(SystemMeters::sample).unwrap_or_default();
             let values = TelemetryValues {
                 cpu_percent: cpu.sample(),
                 ram_percent,
                 ram_used_gb,
                 ram_total_gb,
-                gpu_percent: gpu.as_mut().and_then(GpuUsage::sample),
+                gpu_percent: sampled.gpu_percent,
+                meters: sampled,
                 gpu_mem_used_mb,
                 gpu_mem_budget_mb,
             };

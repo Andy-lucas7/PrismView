@@ -1726,6 +1726,8 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                           { id: "CPU" as const, label: "Uso de CPU" },
                           { id: "RAM" as const, label: "Uso de RAM" },
                           { id: "BATTERY" as const, label: "Bateria" },
+                          { id: "GPU" as const, label: "Uso de GPU" },
+                          { id: "DISK" as const, label: "Disco" },
                         ]
                       ).map((src) => {
                         const active =
