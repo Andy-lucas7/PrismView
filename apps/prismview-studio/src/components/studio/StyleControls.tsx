@@ -57,12 +57,13 @@ export const StyleControls: React.FC<Props> = ({ layer, onPatch, ...tx }) => {
       onPatch((l) => (l.shape ? { ...l, shape: { ...l.shape, ...patch } } : l), commit);
     return (
       <div className="space-y-2">
-        <div className="grid grid-cols-3 gap-1.5">
+        <div className="grid grid-cols-4 gap-1.5">
           {(
             [
               ["RECT", "Retângulo"],
               ["CIRCLE", "Círculo"],
               ["LINE", "Linha"],
+              ["SPECTRUM", "Áudio"],
             ] as const
           ).map(([type, label]) => (
             <button
@@ -72,6 +73,7 @@ export const StyleControls: React.FC<Props> = ({ layer, onPatch, ...tx }) => {
               onClick={() => {
                 set({ type }, "discrete");
                 if (type === "LINE") onPatch((l) => ({ ...l, height: 4 }), "raw");
+                if (type === "SPECTRUM") onPatch((l) => ({ ...l, width: 420, height: 140 }), "raw");
               }}
             >
               {label}
@@ -80,7 +82,7 @@ export const StyleControls: React.FC<Props> = ({ layer, onPatch, ...tx }) => {
         </div>
         {color("Cor", s.color, (c) => set({ color: c }, "coalesced"))}
         {slider("Opacidade da cor", Math.round(s.colorAlpha * 100), 0, 100, 2, (n) => set({ colorAlpha: n / 100 }), "%")}
-        {s.type === "RECT" && slider("Cantos", s.radius, 0, 240, 2, (n) => set({ radius: n }))}
+        {(s.type === "RECT" || s.type === "SPECTRUM") && slider("Cantos", s.radius, 0, 240, 2, (n) => set({ radius: n }))}
         {paint(s, set)}
       </div>
     );

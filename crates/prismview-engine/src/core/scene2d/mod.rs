@@ -192,8 +192,20 @@ pub fn clean_wallpaper_scene(scene: &PrismScene) -> PrismScene {
     clean
 }
 
+/// Barras da forma "Visualizador" (metade das bandas do analisador).
+const SPECTRUM_BARS: usize = 32;
+
+fn has_spectrum(layers: &[LayerNode]) -> bool {
+    layers
+        .iter()
+        .any(|l| l.shape_kind == prism_core::schema::ShapeKind::Spectrum || has_spectrum(&l.children))
+}
+
 /// Recursos compartilhados por todas as saídas (monitores) de um `GpuContext`.
 pub struct SceneRenderer {
+    /// Há forma "Visualizador" na cena; `spectrum` são as barras atuais.
+    has_spectrum: bool,
+    spectrum: [f32; SPECTRUM_BARS],
     compositor: Compositor2D,
     glass: GlassRenderer,
     /// Vídeos da cena (fundo e camadas) por caminho resolvido.
@@ -229,6 +241,8 @@ impl SceneRenderer {
     /// `format` = formato da swapchain das saídas (`WindowSurface::format`).
     pub fn new(gpu: &GpuContext, format: wgpu::TextureFormat) -> Self {
         Self {
+            has_spectrum: false,
+            spectrum: [0.0; SPECTRUM_BARS],
             compositor: Compositor2D::new(gpu.device(), gpu.queue(), format),
             glass: GlassRenderer::new(gpu.device(), format),
             videos: HashMap::new(),
@@ -307,8 +321,20 @@ impl SceneRenderer {
         if espectro {
             self.espectro.observe(snap);
         }
+        // Visualizador: refaz a lista só quando alguma barra muda um passo (silêncio = 0 quadros).
+        let mut bars_changed = false;
+        if self.has_spectrum {
+            for (bar, pair) in self.spectrum.iter_mut().zip(snap.bands.chunks_exact(2)) {
+                let v = (pair[0].max(pair[1]).clamp(0.0, 1.0) * 64.0).round() / 64.0;
+                bars_changed |= *bar != v;
+                *bar = v;
+            }
+            if bars_changed {
+                self.version += 1;
+            }
+        }
         if self.scene.is_none() || !self.layer_bindings.solve(snap, dt) {
-            return espectro;
+            return espectro || bars_changed;
         }
         // Não é mudança estrutural: o `render` reaplica o delta nas instâncias (caminho rápido)
         // e só refaz a lista se a subárvore não permitir.
@@ -403,6 +429,9 @@ impl SceneRenderer {
         }
         if self.deps.intersects(DirtyFlags::SYSTEM_METERS) {
             demand |= SignalKind::GPU_TELEMETRY;
+        }
+        if self.has_spectrum {
+            demand |= SignalKind::AUDIO;
         }
         // `PrismGlobals`: áudio, cursor e bateria.
         if self.espectro.is_active() {
@@ -703,6 +732,7 @@ impl SceneRenderer {
         {
             let mut frame = Frame {
                 videos: &self.videos,
+                spectrum: &self.spectrum,
                 svgs: &mut self.svgs,
                 touch_index: &self.touch_index,
                 scene3d_out: self.scene3d_out,
@@ -874,6 +904,8 @@ impl SceneRenderer {
         self.layer_bindings.set_specs(&scene.bindings);
         self.layer_bindings.set_motion(&scene.layers);
         self.index_scene(&scene);
+        self.has_spectrum = has_spectrum(&scene.layers);
+        self.spectrum = [0.0; SPECTRUM_BARS];
         // Qualidade do vidro: base da pirâmide de desfoque relativa à resolução do monitor.
         self.glass.set_resolution_scale(scene.glass_quality.resolution_scale());
         self.scene = Some(scene);
@@ -1255,6 +1287,7 @@ impl SceneRenderer {
         if let Some(scene) = self.scene.as_ref() {
             let mut frame = Frame {
                 videos: &self.videos,
+                spectrum: &self.spectrum,
                 svgs: &mut self.svgs,
                 touch_index: &self.touch_index,
                 scene3d_out: self.scene3d_out,

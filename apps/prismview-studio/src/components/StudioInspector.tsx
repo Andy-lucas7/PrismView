@@ -1728,6 +1728,7 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                           { id: "BATTERY" as const, label: "Bateria" },
                           { id: "GPU" as const, label: "Uso de GPU" },
                           { id: "DISK" as const, label: "Disco" },
+                          { id: "VOLUME" as const, label: "Volume" },
                         ]
                       ).map((src) => {
                         const active =
@@ -4295,6 +4296,8 @@ export const StudioInspector: React.FC<StudioInspectorProps> = ({
                     <option value="TOGGLE_GLOBAL">Alternar Variável (liga/desliga)</option>
                     <option value="SET_GLOBAL">Definir Variável</option>
                     <option value="NEXT_GLOBAL_LIST">Próximo Valor da Lista</option>
+                    <option value="SET_VOLUME">Volume (toque na posição)</option>
+                    <option value="TOGGLE_MUTE">Ligar / desligar mudo</option>
                   </Select>
                 </label>
                 {!isMulti && (() => {

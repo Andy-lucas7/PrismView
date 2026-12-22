@@ -1,4 +1,5 @@
 import { useLayerMotionPreview } from "../hooks/useLayerMotionPreview";
+import { SpectrumBars } from "./SpectrumBars";
 import React, { Suspense, useCallback, useEffect, useId, useRef, useState } from "react";
 import {
   BUILTIN_SVG_ICONS,
@@ -1468,6 +1469,8 @@ export const UnifiedCompositor: React.FC<UnifiedCompositorProps> = ({
             ratio = Math.max(0, Math.min(1, (telemetry.gpu_percent ?? 0) / 100));
           } else if (src === "DISK") {
             ratio = Math.max(0, Math.min(1, (telemetry.disk_percent ?? 0) / 100));
+          } else if (src === "VOLUME") {
+            ratio = Math.max(0, Math.min(1, (telemetry.volume_percent ?? 50) / 100));
           } else if (src === "BATTERY") {
             ratio = Math.max(0, Math.min(1, telemetry.battery_percent / 100));
           }
@@ -1527,6 +1530,21 @@ export const UnifiedCompositor: React.FC<UnifiedCompositorProps> = ({
         {layer.kind === "SHAPE" && layer.shape && (() => {
           const s = layer.shape;
           const color = colorWithAlpha(fxStr("color", s.color), s.colorAlpha);
+          if (s.type === "SPECTRUM") {
+            return (
+              <SpectrumBars
+                signalRef={reactiveSignalRef}
+                width={wPx}
+                height={hPx}
+                radius={s.radius * containerScale}
+                background={
+                  s.color2
+                    ? `linear-gradient(${s.gradientAngle ?? 0}deg, ${color}, ${colorWithAlpha(s.color2, s.colorAlpha)})`
+                    : color
+                }
+              />
+            );
+          }
           return (
             <div
               className="pointer-events-none"

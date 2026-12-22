@@ -40,6 +40,7 @@ export interface FxTelemetry {
   net_up_mbps?: number;
   disk_percent?: number;
   disk_free_gb?: number;
+  volume_percent?: number | null;
   battery_percent: number;
   battery_charging: boolean;
   media: FxMedia;
@@ -768,6 +769,9 @@ class Parser {
         case "host":
         case "model":
           return ofText(t.hostname);
+        case "vol":
+        case "volume":
+          return ofNum(t.volume_percent ?? 0);
         case "gpu":
           return ofNum(roundHalfUp(t.gpu_percent ?? 0));
         case "vram_gb":

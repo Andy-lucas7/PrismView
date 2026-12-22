@@ -1387,7 +1387,7 @@ impl<'a> Parser<'a> {
 
     fn eval_sys(&mut self, name: &str, k: &str) -> KVal {
         self.deps.insert(DirtyFlags::SYSTEM_METRICS);
-        if matches!(k, "gpu" | "vram_gb" | "net_down" | "net_up" | "disk" | "disk_free_gb") {
+        if matches!(k, "gpu" | "vram_gb" | "net_down" | "net_up" | "disk" | "disk_free_gb" | "vol" | "volume") {
             self.deps.insert(DirtyFlags::SYSTEM_METERS);
         }
         let ctx = self.ctx;
@@ -1399,6 +1399,7 @@ impl<'a> Parser<'a> {
                 "ram_gb" | "mused_gb" => KVal::of_text(fixed(f64::from(t.ram_used_gb), 1)),
                 "ram_total_gb" | "mtot_gb" => KVal::of_text(fixed(f64::from(t.ram_total_gb), 1)),
                 "host" | "model" => KVal::of_text(t.hostname.clone()),
+                "vol" | "volume" => KVal::of_num(f64::from(t.meters.volume_percent.unwrap_or(0.0))),
                 "gpu" => KVal::of_num(round_half_up(f64::from(t.meters.gpu_percent.unwrap_or(0.0)))),
                 "vram_gb" => KVal::of_text(fixed(f64::from(t.meters.vram_used_gb.unwrap_or(0.0)), 1)),
                 "net_down" => KVal::of_text(fixed(f64::from(t.meters.net_down_mbps), 1)),

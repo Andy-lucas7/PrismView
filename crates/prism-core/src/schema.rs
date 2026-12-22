@@ -164,6 +164,8 @@ pub enum ShapeKind {
     Ring,
     /// Anel de progresso: trilho + arco até `progress_expr` %.
     Gauge,
+    /// Barras do espectro de áudio do sistema.
+    Spectrum,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -212,6 +214,9 @@ pub enum TouchActionType {
     MediaNext,
     MediaPrev,
     OpenPrismView,
+    /// Volume = posição horizontal do toque na camada.
+    SetVolume,
+    ToggleMute,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]

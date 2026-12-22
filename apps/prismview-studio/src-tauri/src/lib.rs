@@ -970,8 +970,8 @@ mod tests {
             bass_wave[i] = (2.0 * std::f32::consts::PI * 187.5 * t).sin() * 0.8;
             treble_wave[i] = (2.0 * std::f32::consts::PI * 6000.0 * t).sin() * 0.8;
         }
-        let (b1, _m1, t1, l1) = reactive_sensors::compute_fft_bands(&bass_wave, sr);
-        let (b2, _m2, t2, l2) = reactive_sensors::compute_fft_bands(&treble_wave, sr);
+        let (b1, _m1, t1, l1, _) = reactive_sensors::compute_fft_bands(&bass_wave, sr);
+        let (b2, _m2, t2, l2, _) = reactive_sensors::compute_fft_bands(&treble_wave, sr);
         assert!(b1 > t1 && b1 > 0.25);
         assert!(t2 > b2 && t2 > 0.25);
         assert!(l1 > 0.2 && l2 > 0.2);

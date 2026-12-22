@@ -125,9 +125,23 @@ pub fn monitor_for<'a>(bounds: Bounds, monitors: impl IntoIterator<Item = (&'a s
 
 /// Aplica uma ação de toque não-mídia sobre `globals`/`scene`. Devolve `true` se globais mudaram
 /// (o chamador marca `DirtyFlags::GLOBALS`). Compartilhado por wallpaper e widgets.
-pub fn apply_touch_action(action: &TouchAction, globals: &mut HashMap<String, String>, scene: Option<&mut PrismScene>) -> bool {
+pub fn apply_touch_action(
+    action: &TouchAction,
+    globals: &mut HashMap<String, String>,
+    scene: Option<&mut PrismScene>,
+    // Posição horizontal do toque na camada (controle de volume).
+    fraction: f32,
+) -> bool {
     let key = action.global_name.trim().to_lowercase();
     let new_value = match action.action_type {
+        TouchActionType::SetVolume => {
+            prism_core::volume::set(fraction);
+            None
+        }
+        TouchActionType::ToggleMute => {
+            prism_core::volume::toggle_mute();
+            None
+        }
         TouchActionType::OpenUrl => {
             if let Err(err) = crate::platform::windows::shell_open(&action.url, true) {
                 eprintln!("[prismview-engine] abrir URL: {err}");
@@ -508,11 +522,22 @@ impl WidgetRuntime {
     }
 
     /// Ação não-mídia `index` deste widget (globais da própria cena).
-    pub fn run_touch_action(&mut self, index: u32) {
+    pub fn fraction_at(&self, local: [f32; 2]) -> f32 {
+        self.canvas.hits.fraction_at(local)
+    }
+
+    /// Redesenha se a cena lê os medidores (volume recém-alterado).
+    pub fn meters_changed(&mut self) {
+        if self.renderer.mark_dirty(prism_core::schema::DirtyFlags::SYSTEM_METERS) {
+            self.dirty = true;
+        }
+    }
+
+    pub fn run_touch_action(&mut self, index: u32, fraction: f32) {
         let Some(action) = self.renderer.touch_action(index).cloned() else {
             return;
         };
-        if apply_touch_action(&action, &mut self.globals, Some(&mut self.scene))
+        if apply_touch_action(&action, &mut self.globals, Some(&mut self.scene), fraction)
             && self.renderer.mark_dirty(prism_core::schema::DirtyFlags::GLOBALS)
         {
             self.dirty = true;

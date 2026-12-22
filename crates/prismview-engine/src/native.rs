@@ -1271,6 +1271,7 @@ impl NativeApp {
         if let Some(tap) = self.snapshot.desktop_tap {
             let mut consumed = false;
             let mut custom = None;
+            let mut fraction = 0.0;
             for output in &self.outputs {
                 let Some(local) = tap_to_local(tap, output.origin, output.surface.size()) else {
                     continue;
@@ -1285,14 +1286,17 @@ impl NativeApp {
                                 }
                             }
                         }
-                        (DesktopAction::Custom(index), None) => custom = Some(index),
+                        (DesktopAction::Custom(index), None) => {
+                            custom = Some(index);
+                            fraction = output.canvas.hits.fraction_at(local);
+                        }
                         _ => {}
                     }
                 }
                 break;
             }
             if let Some(index) = custom {
-                self.run_touch_action(index);
+                self.run_touch_action(index, fraction);
             }
             if !consumed {
                 if let Some(local) = Self::scene3d_local(&self.outputs, tap) {
@@ -1322,7 +1326,11 @@ impl NativeApp {
                     }
                 }
             }
-            (DesktopAction::Custom(i), None) => w.run_touch_action(i),
+            (DesktopAction::Custom(i), None) => {
+                let fraction = w.fraction_at(local);
+                w.run_touch_action(i, fraction);
+                self.refresh_volume();
+            }
             _ => {}
         }
     }
@@ -1463,7 +1471,20 @@ impl NativeApp {
     }
 
     /// Executa uma ação de toque não-mídia da cena.
-    fn run_touch_action(&mut self, index: u32) {
+    /// Reflete na hora o volume mudado por um toque (a telemetria só amostra a cada ~1,5 s).
+    fn refresh_volume(&mut self) {
+        let volume = prism_core::volume::get();
+        if self.ctx.system.meters.volume_percent == volume {
+            return;
+        }
+        self.ctx.system.meters.volume_percent = volume;
+        if self.renderer.as_mut().is_some_and(|r| r.mark_dirty(DirtyFlags::SYSTEM_METERS)) {
+            self.dirty = true;
+        }
+        self.widgets.iter_mut().for_each(WidgetRuntime::meters_changed);
+    }
+
+    fn run_touch_action(&mut self, index: u32, fraction: f32) {
         let Some(action) = self
             .renderer
             .as_ref()
@@ -1472,7 +1493,9 @@ impl NativeApp {
         else {
             return;
         };
-        if !apply_touch_action(&action, &mut self.ctx.globals, self.scene.as_mut()) {
+        let changed = apply_touch_action(&action, &mut self.ctx.globals, self.scene.as_mut(), fraction);
+        self.refresh_volume();
+        if !changed {
             return;
         }
         self.formulas_sec = i64::MIN;

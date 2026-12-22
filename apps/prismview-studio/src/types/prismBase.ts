@@ -70,6 +70,8 @@ export interface ReactiveSignal {
   level: number;
   key_pulse: number;
   typing_energy: number;
+  /** 32 barras do visualizador. */
+  spectrum?: number[];
 }
 
 export const DEFAULT_REACTIVE_SIGNAL: ReactiveSignal = {
@@ -268,7 +270,9 @@ export type ClickAction =
   | "OPEN_APP"
   | "TOGGLE_GLOBAL"
   | "SET_GLOBAL"
-  | "NEXT_GLOBAL_LIST";
+  | "NEXT_GLOBAL_LIST"
+  | "SET_VOLUME"
+  | "TOGGLE_MUTE";
 export type BlendModeCss =
   | "normal"
   | "screen"
@@ -367,7 +371,7 @@ export interface LayerReaction {
 }
 
 export interface ShapeStyle {
-  type: "RECT" | "CIRCLE" | "LINE";
+  type: "RECT" | "CIRCLE" | "LINE" | "SPECTRUM";
   color: string;
   colorAlpha: number;
   color2?: string;
@@ -460,7 +464,7 @@ export interface SceneLayer {
     maxWidth?: number;
   };
   progress?: {
-    source: "MEDIA" | "CPU" | "RAM" | "BATTERY" | "GPU" | "DISK";
+    source: "MEDIA" | "CPU" | "RAM" | "BATTERY" | "GPU" | "DISK" | "VOLUME";
     fillColor: string;
     fillAlpha: number;
     trackColor: string;
@@ -516,6 +520,7 @@ export interface LiveTelemetry {
   net_up_mbps?: number;
   disk_percent?: number;
   disk_free_gb?: number;
+  volume_percent?: number | null;
   battery_percent: number;
   battery_charging: boolean;
   media: {

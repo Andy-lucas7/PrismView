@@ -342,6 +342,7 @@ export const StudioEditor: React.FC<StudioEditorProps> = ({
           if (r.source.startsWith("AUDIO_")) audio = true;
           else if (r.source === "KEY_PULSE") keyboard = true;
         }
+        if (l.kind === "SHAPE" && l.shape?.type === "SPECTRUM") audio = true;
         if (l.kind === "SHADER" && l.shader) {
           const needs = espectroNeeds(l.shader.code);
           audio ||= needs.audio;

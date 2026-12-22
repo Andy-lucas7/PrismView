@@ -286,6 +286,7 @@ impl Ctx {
                     "BATTERY" => "$bi(level)$",
                     "GPU" => "$sys(gpu)$",
                     "DISK" => "$sys(disk)$",
+                    "VOLUME" => "$sys(vol)$",
                     _ => "$mi(pct)$",
                 });
             }
@@ -295,6 +296,7 @@ impl Ctx {
                 node["shape_kind"] = json!(match text(&s, "type") {
                     "CIRCLE" => "CIRCLE",
                     "LINE" => "LINE",
+                    "SPECTRUM" => "SPECTRUM",
                     _ => "RECT",
                 });
                 node["fill"] = json!("SOLID");
@@ -526,7 +528,7 @@ impl Ctx {
 fn touch_action(layer: &Value) -> Option<Value> {
     let action = text(layer, "clickAction");
     match action {
-        "MEDIA_PLAY_PAUSE" | "MEDIA_NEXT" | "MEDIA_PREV" => Some(json!({ "action_type": action })),
+        "MEDIA_PLAY_PAUSE" | "MEDIA_NEXT" | "MEDIA_PREV" | "SET_VOLUME" | "TOGGLE_MUTE" => Some(json!({ "action_type": action })),
         "OPEN_URL" => Some(json!({ "action_type": action, "url": text(layer, "clickUrl") })),
         "OPEN_APP" => Some(json!({
             "action_type": action,

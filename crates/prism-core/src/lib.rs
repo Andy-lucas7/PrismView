@@ -2,6 +2,7 @@ pub mod fx;
 pub mod package;
 pub mod schema;
 pub mod sysmetrics;
+pub mod volume;
 pub use ttf_parser;
 pub mod vstem;
 

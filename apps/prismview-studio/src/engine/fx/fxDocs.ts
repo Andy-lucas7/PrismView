@@ -160,6 +160,7 @@ export const FX_FUNCTION_DOCS: readonly FxFunctionDoc[] = [
       { key: "ram_total_gb · mtot_gb", desc: "RAM total em GB, 1 casa decimal." },
       { key: "gpu · vram_gb", desc: "Uso da GPU (%) e memória de vídeo em uso (GB)." },
       { key: "net_down · net_up", desc: "Download e upload em MB/s." },
+      { key: "vol", desc: "Volume do sistema (%); 0 quando mudo." },
       { key: "disk · disk_free_gb", desc: "Ocupação (%) e espaço livre (GB) do disco do Windows." },
       { key: "host · model", desc: "Nome do computador." },
     ],

@@ -21,6 +21,7 @@ pub(super) struct FillStyle {
 
 pub(super) struct Frame<'a> {
     pub(super) videos: &'a HashMap<String, VideoBinding>,
+    pub(super) spectrum: &'a [f32; super::SPECTRUM_BARS],
     pub(super) svgs: &'a mut SvgCache,
     pub(super) touch_index: &'a HashMap<String, u32>,
     pub(super) scene3d_out: Option<Scene3dOutput>,
@@ -833,6 +834,7 @@ impl Frame<'_> {
         let radius = match layer.shape_kind {
             ShapeKind::Rect | ShapeKind::Bar => layer.corner_radius_px * ui,
             ShapeKind::Circle | ShapeKind::Ring | ShapeKind::Gauge | ShapeKind::Line => min_half,
+            ShapeKind::Spectrum => layer.corner_radius_px * ui,
         };
         let quad = ShadowQuad {
             center: xf.t,
@@ -871,6 +873,22 @@ impl Frame<'_> {
                     let c = xf.apply(local);
                     let mut bar = QuadInstance::new(c, [fw * 0.5, half[1]], xf.m, scale)
                         .radius(radius)
+                        .color(fill.color);
+                    if let Some((kind, color2, dir)) = fill.gradient {
+                        bar = bar.gradient(kind, color2, dir);
+                    }
+                    self.canvas.push(z, blend, TextureId::WHITE, bar);
+                }
+            }
+            ShapeKind::Spectrum => {
+                let slot = size.w / self.spectrum.len() as f32;
+                let bar_w = (slot * 0.7).max(1.0);
+                let bars = *self.spectrum;
+                for (i, v) in bars.iter().enumerate() {
+                    let height = (size.h * v).max(bar_w.min(size.h));
+                    let local = [-size.w * 0.5 + slot * (i as f32 + 0.5), size.h * 0.5 - height * 0.5];
+                    let mut bar = QuadInstance::new(xf.apply(local), [bar_w * 0.5, height * 0.5], xf.m, scale)
+                        .radius(radius.min(bar_w * 0.5))
                         .color(fill.color);
                     if let Some((kind, color2, dir)) = fill.gradient {
                         bar = bar.gradient(kind, color2, dir);
