@@ -15,7 +15,7 @@ test("galeria: 12+ widgets, views sem mídia, ids únicos e camadas dentro do wi
   assert.ok(all.length - widgets.length >= 4);
   assert.equal(new Set(all.map((p) => p.id)).size, all.length);
   for (const p of all) {
-    assert.ok(p.layers.every((l) => l.kind === "TEXT" || l.kind === "SHAPE" || l.kind === "PROGRESS"), p.title);
+    assert.ok(p.layers.every((l) => l.kind === "TEXT" || l.kind === "SHAPE" || l.kind === "PROGRESS" || l.kind === "SVG"), p.title);
   }
   for (const p of widgets) {
     for (const l of p.layers) {

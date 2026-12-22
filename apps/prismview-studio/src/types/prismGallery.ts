@@ -20,6 +20,8 @@ function frame(W: number, H: number) {
     text(box: Box, content: string, size: number, weight = 500, color = INK, extra: Partial<NonNullable<SceneLayer["text"]>> = {}) {
       const layer = createLayer("TEXT", content.slice(0, 24));
       layer.text = { ...layer.text!, content, fontSize: size, fontWeight: weight, color, letterSpacing: 0, shadowBlur: 0, ...extra };
+      // Alinhar à esquerda/direita só vale numa caixa com largura definida.
+      if (extra.align && extra.align !== "center") layer.text.maxWidth = box[2];
       return place(layer, box);
     },
     shape(box: Box, style: Partial<ShapeStyle>, name = "Forma") {
@@ -35,6 +37,15 @@ function frame(W: number, H: number) {
       const layer = createLayer("PROGRESS", ring ? "Anel" : "Barra");
       layer.progress = { ...layer.progress!, source, fillColor: color, style: ring ? "RING" : "BAR", thickness };
       return place(layer, box);
+    },
+    icon(box: Box, iconName: string, action: ClickAction): SceneLayer[] {
+      const plate = this.shape(box, { color: "#FFFFFF", colorAlpha: 0.1, radius: 14 }, `Botão ${iconName}`);
+      plate.clickAction = action;
+      const layer = createLayer("SVG", iconName);
+      layer.svg = { iconName, customSvg: "", color: INK, colorAlpha: 1, strokeWidth: 1.6 };
+      layer.clickAction = action;
+      const [x, y, w, h] = box;
+      return [plate, place(layer, [x + w / 2 - 11, y + h / 2 - 11, 22, 22])];
     },
     button(box: Box, label: string, action: ClickAction, extra: Partial<SceneLayer> = {}): SceneLayer[] {
       const plate = this.shape(box, { color: "#FFFFFF", colorAlpha: 0.1, radius: 14 }, `Botão ${label}`);
@@ -137,9 +148,9 @@ export function createGalleryTemplates(): PrismProject[] {
       f.text([24, 54, 372, 22], "$mi(artist)$", 14, 400, MUTED),
       f.shape([24, 84, 372, 46], { type: "SPECTRUM", color: "#FFFFFF", colorAlpha: 0.55, radius: 2 }, "Visualizador"),
       f.meter([24, 138, 372, 4], "MEDIA", "#FFFFFF"),
-      ...f.button([112, 150, 56, 38], "⏮", "MEDIA_PREV"),
-      ...f.button([182, 150, 56, 38], "⏯", "MEDIA_PLAY_PAUSE"),
-      ...f.button([252, 150, 56, 38], "⏭", "MEDIA_NEXT"),
+      ...f.icon([112, 150, 56, 38], "skip_prev", "MEDIA_PREV"),
+      ...f.icon([182, 150, 56, 38], "play", "MEDIA_PLAY_PAUSE"),
+      ...f.icon([252, 150, 56, 38], "skip_next", "MEDIA_NEXT"),
     ]),
     widget("launcher", "Atalhos da Web", 360, 110, (f) => [
       f.card(),
@@ -180,7 +191,7 @@ export function createGalleryTemplates(): PrismProject[] {
     ]),
     view("sunset", "Entardecer", "linear-gradient(180deg, #2B1B4B 0%, #B4546A 62%, #F2A65A 100%)", (f) => [
       f.shape([760, 560, 400, 400], { type: "CIRCLE", color: "#FFE3B0", colorAlpha: 0.95 }, "Sol"),
-      f.shape([0, 780, 1920, 300], { color: "#1A0F24", colorAlpha: 0.96, radius: 0 }, "Horizonte"),
+      f.shape([0, 780, 1920, 300], { color: "#1A0F24", colorAlpha: 1, radius: 0 }, "Horizonte"),
       f.text([460, 190, 1000, 220], "$df(HH:mm)$", 200, 300),
     ]),
   ];

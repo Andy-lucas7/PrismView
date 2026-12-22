@@ -917,7 +917,8 @@ impl Frame<'_> {
                         -m[0] * sin + m[2] * cos,
                         -m[1] * sin + m[3] * cos,
                     ];
-                    let half_len = ((radius + thickness * 0.25) * (step * 0.5).tan()).max(0.5);
+                    // Alcança a borda externa (+0,75 px de suavização), senão sobram frestas entre segmentos.
+                    let half_len = (radius + thickness * 0.5) * (step * 0.5).tan() + 0.75;
                     let center = xf.apply([radius * sin, -radius * cos]);
                     let inst = QuadInstance::new(center, [half_len, thickness * 0.5], basis, scale).color(fill.color);
                     self.canvas.push(z, blend, TextureId::WHITE, inst);
