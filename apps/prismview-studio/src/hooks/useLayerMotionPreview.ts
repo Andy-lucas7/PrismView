@@ -39,6 +39,11 @@ export function useLayerMotionPreview({
   // Telemetria muda a cada ~1,5 s: por ref, para não reiniciar a entrada.
   const telemetryRef = useRef(telemetry);
   telemetryRef.current = telemetry;
+  // Início da entrada: só muda ao ligar a prévia ou pedir de novo (editar uma camada não repete).
+  const startRef = useRef(0);
+  useEffect(() => {
+    startRef.current = performance.now();
+  }, [active, replayKey]);
   useEffect(() => {
     const list = active ? animated(layers) : [];
     if (!list.length) return;
@@ -53,7 +58,6 @@ export function useLayerMotionPreview({
     window.addEventListener("pointermove", onMove);
     let raf = 0;
     let last = performance.now();
-    let clock = 0;
     const signal = (source: string): number => {
       const s = reactiveSignalRef?.current;
       if (source === "AUDIO_BASS") return s?.bass ?? 0;
@@ -67,7 +71,7 @@ export function useLayerMotionPreview({
     const frame = (now: number) => {
       const dt = Math.min(0.05, Math.max(0, (now - last) / 1000));
       last = now;
-      clock += dt;
+      const clock = (now - startRef.current) / 1000;
       list.forEach((layer, i) => {
         const el = elements.current.get(layer.id);
         if (!el) return;
