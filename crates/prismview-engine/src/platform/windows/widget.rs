@@ -22,6 +22,7 @@ use ::windows::Win32::Graphics::Gdi::{
 };
 use ::windows::Win32::UI::HiDpi::GetDpiForWindow;
 use ::windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, ReleaseCapture, SetCapture, VK_SHIFT};
+use ::windows::Win32::UI::WindowsAndMessaging::WindowFromPoint;
 use ::windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, FindWindowExW, GetClientRect, GetCursorPos, GetSystemMetrics,
     GetWindowLongPtrW, GetWindowRect, IsWindow, LoadCursorW, RegisterClassExW, SetCursor,
@@ -126,6 +127,11 @@ impl WidgetWindow {
 
     pub fn id(&self) -> NativeWindowId {
         id_from_hwnd(self.hwnd)
+    }
+
+    /// Esta janela é a que está à frente no ponto (px do desktop virtual).
+    pub fn is_top_at(&self, x: i32, y: i32) -> bool {
+        unsafe { WindowFromPoint(POINT { x, y }) == self.hwnd() }
     }
 
     pub(crate) fn hwnd(&self) -> HWND {

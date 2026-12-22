@@ -178,6 +178,8 @@ pub fn clean_wallpaper_scene(scene: &PrismScene) -> PrismScene {
 
             let mut kept = layer.clone();
             kept.children = filtered_children;
+            // Snapshot estático: sem começo de entrada nem hover.
+            kept.motion = None;
             out.push(kept);
         }
         out
@@ -338,6 +340,7 @@ impl SceneRenderer {
                 }
                 if b.rigid
                     || (fx1.opacity - b.fx0.opacity).abs() > 1e-4
+                    || (fx1.fade - b.fx0.fade).abs() > 1e-4
                     || fx1.glass != b.fx0.glass
                 {
                     return false;
@@ -388,6 +391,9 @@ impl SceneRenderer {
         if self.has_touch_actions() {
             demand |= SignalKind::DESKTOP_TAP;
         }
+        if self.layer_bindings.wants_pointer() {
+            demand |= SignalKind::MOUSE;
+        }
         // Fórmulas `$mi()$`/`$sys()$`/`$bi()$`: produtores de mídia/telemetria precisam rodar.
         if self.deps.intersects(DirtyFlags::MEDIA) {
             demand |= SignalKind::MEDIA;
@@ -402,7 +408,26 @@ impl SceneRenderer {
         demand
     }
 
-    /// Molas 2D ainda em movimento (o loop deve continuar desenhando).
+    /// Há camadas com hover/pressionar.
+    pub fn wants_pointer(&self) -> bool {
+        self.layer_bindings.wants_pointer()
+    }
+
+    /// Cursor sobre o canvas (`local` = `None` fora dele ou coberto). Avance com `apply_signals`.
+    pub fn set_pointer(&mut self, over: Option<(&Canvas, [f32; 2])>, down: bool) {
+        self.layer_bindings.set_pointer(over.and_then(|(canvas, p)| canvas.hits.pointer_at(p)), down);
+    }
+
+    /// Energia congelada: conclui as animações. `true` se há um quadro a desenhar.
+    pub fn finish_motion(&mut self) -> bool {
+        if !self.layer_bindings.finish_motion() {
+            return false;
+        }
+        self.version += 1;
+        true
+    }
+
+    /// Molas 2D/animações ainda em movimento (o loop deve continuar desenhando).
     pub fn bindings_animating(&self) -> bool {
         self.layer_bindings.is_animating() || self.espectro.is_active()
     }
@@ -844,6 +869,7 @@ impl SceneRenderer {
         self.reset_resources();
         self.deps = FxEngine::collect_scene_dependencies(&scene, ctx);
         self.layer_bindings.set_specs(&scene.bindings);
+        self.layer_bindings.set_motion(&scene.layers);
         self.index_scene(&scene);
         // Qualidade do vidro: base da pirâmide de desfoque relativa à resolução do monitor.
         self.glass.set_resolution_scale(scene.glass_quality.resolution_scale());

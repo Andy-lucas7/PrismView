@@ -17,6 +17,7 @@
 //! Regras: nada de SO aqui; nenhuma alocação por quadro (estados e alvos resolvidos no load).
 
 pub mod layers;
+pub mod motion;
 pub mod scene3d;
 
 use glam::Vec3;

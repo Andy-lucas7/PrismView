@@ -47,7 +47,9 @@ use ::windows::Win32::System::RemoteDesktop::{
     WTSRegisterSessionNotification, WTSUnRegisterSessionNotification, NOTIFY_FOR_THIS_SESSION,
 };
 use ::windows::Win32::System::Threading::GetCurrentProcessId;
+use ::windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_RBUTTON};
 use ::windows::Win32::UI::WindowsAndMessaging::{
+    GetSystemMetrics, SM_SWAPBUTTON,
     DestroyWindow, GetCursorPos, GetForegroundWindow, IsWindow, KillTimer, RegisterWindowMessageW,
 };
 
@@ -274,6 +276,19 @@ impl Win32DesktopHost {
     }
 
     /// Visibilidade de um monitor específico (pausar só a superfície coberta).
+    /// O ponto (px do desktop virtual) está sobre o wallpaper/ícones, sem janela na frente.
+    pub fn is_over_desktop(&self, (x, y): (i32, i32)) -> bool {
+        desktop_hit::over_desktop(x, y)
+    }
+
+    /// Botão principal do mouse pressionado agora (respeita a troca de botões).
+    pub fn primary_button_down(&self) -> bool {
+        unsafe {
+            let key = if GetSystemMetrics(SM_SWAPBUTTON) != 0 { VK_RBUTTON } else { VK_LBUTTON };
+            GetAsyncKeyState(i32::from(key.0)) < 0
+        }
+    }
+
     pub fn monitor_visibility(&self, monitor_id: &str) -> DesktopVisibility {
         if self.session_locked || self.presence == Presence::Away {
             return DesktopVisibility::Locked;

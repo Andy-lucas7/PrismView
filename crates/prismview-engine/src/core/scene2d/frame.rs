@@ -402,7 +402,7 @@ impl Frame<'_> {
         let fx = self.fx.fx(layer.id.as_str()).unwrap_or_default();
         let own_moving = self.fx.is_layer_animating(layer.id.as_str());
         let moving = parent_moving || own_moving;
-        let opacity = (self.f(&layer.opacity) + fx.opacity).clamp(0.0, 1.0) * inherited_opacity;
+        let opacity = (self.f(&layer.opacity) + fx.opacity).clamp(0.0, 1.0) * (1.0 - fx.fade) * inherited_opacity;
         if opacity <= 0.003 {
             self.canvas.bound_skipped |= bound;
             return;
@@ -491,6 +491,13 @@ impl Frame<'_> {
             let min = 10.0 * ui;
             let half = [(size.w * 0.5).max(min), (size.h * 0.5).max(min)];
             if let Some(region) = HitRegion::new(xf.t, xf.m, half, action) {
+                self.canvas.hits.push(region);
+            }
+        }
+
+        if let Some(index) = self.fx.pointer_index(layer.id.as_str()) {
+            let half = [size.w * 0.5, size.h * 0.5];
+            if let Some(region) = HitRegion::new(xf.t, xf.m, half, DesktopAction::Pointer(index)) {
                 self.canvas.hits.push(region);
             }
         }

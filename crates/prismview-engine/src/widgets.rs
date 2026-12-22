@@ -399,7 +399,16 @@ impl WidgetRuntime {
     }
 
     /// Bindings 2D + cursor/sinais do 3D para o quadro. Sem alocação.
-    pub fn apply_signals(&mut self, snap: &SignalSnapshot, dt: f32, cursor: Option<(i32, i32)>) {
+    pub fn apply_signals(&mut self, snap: &SignalSnapshot, dt: f32, cursor: Option<(i32, i32)>, button_down: bool) {
+        if self.renderer.wants_pointer() {
+            // Click-through não aparece no `WindowFromPoint`: vale a caixa.
+            let over = cursor.and_then(|c| {
+                let bounds = (self.spec.x, self.spec.y, self.spec.width, self.spec.height);
+                local_point(c, bounds).filter(|_| self.spec.click_through || self.window.is_top_at(c.0, c.1))
+            });
+            let canvas = &self.canvas;
+            self.renderer.set_pointer(over.map(|p| (canvas, p)), button_down);
+        }
         if self.renderer.apply_signals(snap, dt) {
             self.dirty = true;
         }
@@ -416,6 +425,13 @@ impl WidgetRuntime {
                 None => (None, None),
             };
             s.set_pointers(hover, look);
+        }
+    }
+
+    /// Energia congelada: conclui a entrada para nada ficar invisível.
+    pub fn finish_motion(&mut self) {
+        if self.renderer.finish_motion() {
+            self.dirty = true;
         }
     }
 

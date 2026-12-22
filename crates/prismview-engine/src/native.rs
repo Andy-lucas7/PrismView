@@ -1183,7 +1183,10 @@ impl NativeApp {
         let Some(bus) = self.sensors.as_ref().map(|s| Arc::clone(s.bus())) else {
             return;
         };
-        if self.scene_demand.is_empty() {
+        // Animações de entrada/contínuas não dependem de sensor nenhum.
+        let motion_running = self.renderer.as_ref().is_some_and(SceneRenderer::bindings_animating)
+            || self.widgets.iter().any(WidgetRuntime::bindings_animating);
+        if self.scene_demand.is_empty() && !motion_running {
             self.last_signals_at = None;
             return;
         }
@@ -1209,7 +1212,20 @@ impl NativeApp {
         self.snapshot.cursor_norm = Self::cursor_norm(&self.outputs, self.snapshot.cursor);
         self.sync_fx_context(&bus);
 
+        let button_down = self.scene_demand.contains(SignalKind::MOUSE) && host.primary_button_down();
         if let Some(renderer) = self.renderer.as_mut() {
+            if renderer.wants_pointer() {
+                let cursor = self.snapshot.cursor;
+                let over = host
+                    .is_over_desktop(cursor)
+                    .then(|| {
+                        self.outputs.iter().find_map(|o| {
+                            tap_to_local(cursor, o.origin, o.surface.size()).map(|p| (&o.canvas, p))
+                        })
+                    })
+                    .flatten();
+                renderer.set_pointer(over, button_down);
+            }
             if renderer.apply_signals(&self.snapshot, dt) {
                 self.dirty = true;
             }
@@ -1230,7 +1246,7 @@ impl NativeApp {
         let cursor = self.scene_demand.contains(SignalKind::MOUSE).then_some(self.snapshot.cursor);
         for w in &mut self.widgets {
             if Self::widget_visible(host, w) {
-                w.apply_signals(&self.snapshot, dt, cursor);
+                w.apply_signals(&self.snapshot, dt, cursor, button_down);
             }
         }
 
@@ -2138,6 +2154,12 @@ impl LoopHandler for NativeApp {
         // Relógio da cena: só invalida (e acorda) quando `$df(..)$` muda de fato.
         // Pausado/congelado: o relógio fica parado (retoma na volta, sem acumular trabalho).
         let animate = self.governor.animations_allowed();
+        if !animate {
+            if self.renderer.as_mut().is_some_and(SceneRenderer::finish_motion) {
+                self.dirty = true;
+            }
+            self.widgets.iter_mut().for_each(WidgetRuntime::finish_motion);
+        }
         self.ctx.now = Local::now();
         if animate {
             if let Some(renderer) = self.renderer.as_mut() {
