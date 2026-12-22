@@ -36,6 +36,8 @@ import "./styles/prism.css";
 import {
   create3DTemplateProjects,
   createDefaultProjects,
+  createBlankProject,
+  createGalleryTemplates,
   createPure3DProject,
   createPureVideoProject,
   DEFAULT_TELEMETRY,
@@ -830,7 +832,7 @@ const StudioHubApp: React.FC = () => {
   const templates3d = useMemo(() => create3DTemplateProjects(), []);
   const defaultTemplates = useMemo(() => {
     const ids3d = new Set(templates3d.map((t) => t.project.id));
-    return createDefaultProjects().filter((p) => !ids3d.has(p.id));
+    return [...createDefaultProjects().filter((p) => !ids3d.has(p.id)), ...createGalleryTemplates()];
   }, [templates3d]);
 
   const wallpaperCounts = useMemo(() => {
@@ -875,11 +877,11 @@ const StudioHubApp: React.FC = () => {
         subtitle:
           p.packageType === "WIDGET"
             ? "Widget independente pronto para fixar sobre qualquer papel de parede."
-            : "Composição editorial pronta com tipografia e vidro óptico configurados.",
+            : "Composição pronta para editar: tipografia, formas e dados ao vivo.",
         badges:
           p.packageType === "WIDGET"
             ? ["Widget", `${p.widget.width}×${p.widget.height}`]
-            : ["Vidro Óptico", `${p.layers.length} camadas`],
+            : [`${p.layers.length} camadas`],
       })),
     ];
     const q = hubQuery.trim().toLowerCase();
@@ -1458,14 +1460,8 @@ const StudioHubApp: React.FC = () => {
   };
 
   const createNew = async (kind: "WALLPAPER" | "WIDGET") => {
-    const defaults = createDefaultProjects();
-    const base = defaults.find((p) => p.packageType === kind) ?? defaults[0];
-    const created: PrismProject = {
-      ...JSON.parse(JSON.stringify(base)),
-      id: `proj-${Date.now().toString(36)}`,
-      title: kind === "WIDGET" ? `Novo Widget ${widgets.length + 1}` : `Novo Wallpaper ${wallpapers.length + 1}`,
-      packageType: kind,
-    };
+    const title = kind === "WIDGET" ? `Novo Widget ${widgets.length + 1}` : `Novo Wallpaper ${wallpapers.length + 1}`;
+    const created = createBlankProject(kind, title);
     await persistProjectImmediate(created);
     openStudio(created);
   };
