@@ -75,7 +75,7 @@ fn find(family: &str, weight: u16) -> Result<Found, String> {
             .filter(|f| {
                 f.families.iter().any(|(fam, _)| normalize_family(fam) == needle)
                     || match &f.source {
-                        Source::File(p) => p
+                        Source::File(p) | Source::SharedFile(p, _) => p
                             .file_stem()
                             .and_then(|s| s.to_str())
                             .is_some_and(|stem| normalize_family(stem) == needle),
@@ -96,7 +96,7 @@ fn find(family: &str, weight: u16) -> Result<Found, String> {
     }).ok_or_else(|| format!("fonte não encontrada: {name}"))?;
     let face = db.face(id).ok_or_else(|| "face sem dados".to_string())?;
     let (path, data) = match &face.source {
-        Source::File(p) => (Some(p.clone()), None),
+        Source::File(p) | Source::SharedFile(p, _) => (Some(p.clone()), None),
         Source::Binary(bytes) => (None, Some(bytes.as_ref().as_ref().to_vec())),
     };
     Ok(Found { path, data, index: face.index })

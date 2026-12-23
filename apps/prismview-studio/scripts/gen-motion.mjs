@@ -18,7 +18,7 @@ const errors = [];
 if (check) {
   let cur = "";
   try { cur = readFileSync(outPath, "utf8"); } catch {}
-  if (cur !== out) errors.push("motionTokens.gen.ts defasado: rode `npm run gen:motion`.");
+  if (cur.replace(/\r\n/g, "\n") !== out) errors.push("motionTokens.gen.ts defasado: rode `npm run gen:motion`.");
   const css = readFileSync(resolve(root, "src/styles/prism.css"), "utf8").toLowerCase();
   const tw = readFileSync(resolve(root, "tailwind.config.js"), "utf8").toLowerCase();
   const c = tokens.color;

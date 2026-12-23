@@ -18,7 +18,7 @@ serde_json.workspace = true
 uuid.workspace = true
 zip.workspace = true
 # Banco de fontes (resolve família+peso → arquivo) para o texto alongado; mesma versão do cosmic-text.
-fontdb = { version = "0.16", default-features = false, features = ["fs"] }
+fontdb = { version = "0.16", default-features = false, features = ["fs", "memmap"] }
 windows = { workspace = true, features = [
     "Media_Control",
     "Foundation",
